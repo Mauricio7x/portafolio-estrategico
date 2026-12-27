@@ -2,7 +2,7 @@
      Es una FOTO para leer en GitHub; la fuente de verdad es ejecutar la herramienta. -->
 
 ```
-== MAPA DE DETEKTA · generado del árbol el 2026-11-15 ==
+== MAPA DE DETEKTA · generado del árbol el 2026-12-27 ==
 (no editar a mano: sale de `node tests/mapa.js --escribir`. Para ir a un sitio concreto,
  `node tests/mapa.js <término>` da la ruta, la línea y el sed exacto — más barato que leer esto)
 
@@ -249,8 +249,7 @@
   xlsx.js                     Escritor .xlsx (OOXML) propio, sin dependencias
   xlsx_lectura.js             Lector .xlsx / .csv propio, sin dependencias
 
-· MEMORIA · docs/MEMORIA.md — 491 secciones (60 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
-  L 22500  El puntaje de precio del informe, recalculado con el motor, y el borrador de observación (1…
+· MEMORIA · docs/MEMORIA.md — 492 secciones (60 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
   L 22515  Sin pliego por nombre, se lee por contenido: el título de la primera página decide (12-nov-…  (superada)
   L 22526  Leer los documentos de Mis procesos sin la pestaña abierta, con la MISMA lectura de la pest…
   L 22539  Sus ofertas anteriores en esa entidad, en Precios junto al grupo (12-nov-2026)
@@ -260,6 +259,7 @@
   L 22577  Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrot…
   L 22598  El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invi…
   L 22630  El número de invitados en Precios, el índice de archivos entero y tres arreglos de la audit…
+  L 22662  Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026)
 
 · DOCUMENTOS docs/ — 79 (y 3 en docs/archivo/, superados: `--archivo` los lista):
   ACCESIBILIDAD.md                        Accesibilidad de la zona · metodología (ago 2026)

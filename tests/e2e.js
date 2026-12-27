@@ -1571,7 +1571,7 @@ const SILENCIO = process.env.E2E_SILENCIO === "1";
 const BLOQUES = [];                       // censo de lo que el filtro conoce
 /* app.js REAL en un vm con todos los <script> de index.html, exponiendo las funciones pedidas al final del IIFE
    (PLAN_X20, 11-nov-2026: lo usan «unidad competencia por tamaño» y «unidad simulacro del consorcio"). */
-function appEnVm(exponer, { fetch: fetchDado = null, conVentana = false } = {}) {
+function appEnVm(exponer, { fetch: fetchDado = null, conVentana = false, conIds = false } = {}) {
   const vm = require("vm");
   const pub = (f) => path.join(__dirname, "..", "public", f);
   const orden = [...fs.readFileSync(pub("index.html"), "utf8").replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script src="\/([a-z_]+\.js)"><\/script>/g)].map((x) => x[1]);
@@ -1587,7 +1587,19 @@ function appEnVm(exponer, { fetch: fetchDado = null, conVentana = false } = {}) 
     getComputedStyle: () => ({ getPropertyValue: () => "" }), addEventListener() {}, removeEventListener() {}, scrollTo() {},
     IntersectionObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
     Event: class {}, CustomEvent: class {}, Blob: class {}, FormData: class {}, CSS: { supports: () => false, escape: (x) => x } };
-  ctx.document = { getElementById: () => nodo(), querySelector: () => nodo(), querySelectorAll: () => [], createElement: () => nodo(), addEventListener() {},
+  /* `conIds` (27-dic-2026): cada id es SIEMPRE el mismo nodo y guarda sus oyentes, para pulsar y leer lo pintado */
+  const porId = new Map(), oyentes = new Map();
+  const deId = (id) => {
+    if (!conIds) return nodo();
+    if (!porId.has(id)) {
+      const n = nodo();
+      n.addEventListener = (ev, fn) => { const k = `${id} ${ev}`; if (!oyentes.has(k)) oyentes.set(k, []); oyentes.get(k).push(fn); };
+      porId.set(id, n);
+    }
+    return porId.get(id);
+  };
+  const disparar = (id, ev, e) => (oyentes.get(`${id} ${ev}`) || []).map((fn) => fn(e));
+  ctx.document = { getElementById: deId, querySelector: () => nodo(), querySelectorAll: () => [], createElement: () => nodo(), addEventListener() {},
     body: nodo(), documentElement: nodo(), readyState: "complete", visibilityState: "visible" };
   ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -1597,6 +1609,7 @@ function appEnVm(exponer, { fetch: fetchDado = null, conVentana = false } = {}) 
     vm.runInContext(src, ctx, { filename: `public/${f}` });
   }
   assert.ok(ctx.__expuesto, "el arranque de app.js no llegó al final del IIFE");
+  if (conIds) return { expuesto: ctx.__expuesto, porId: deId, disparar };
   return conVentana ? { expuesto: ctx.__expuesto, ventana: ctx } : ctx.__expuesto;
 }
 
@@ -45335,8 +45348,19 @@ async function main() {
         assert.strictEqual(lc(null), "", "sin el campo, nada");
       }
 
+      /* LA LISTA ENTERA, NO SOLO LA PRIMERA PÁGINA (27-dic-2026). Qué entidad llena la primera depende del día: el 27-dic eran
+         cien filas seguidas de una entidad sin baja medida y esto moría sin haber mirado las otras 680 (ya fallaba en `main`). */
+      const LT = async (qs) => {
+        const r = await L(qs);
+        for (let pagina = 2; pagina <= Math.ceil(r.cuerpo.total / 100); pagina++) {
+          const sig = await L(`${qs ? `${qs}&` : ""}pagina=${pagina}`);
+          assert.strictEqual(sig.status, 200);
+          r.cuerpo.resultados.push(...sig.cuerpo.resultados);
+        }
+        return r;
+      };
       /* ---- (5) orden por margen: nada se inventa ---- */
-      const rM0 = await L("ordenar_por=margen");
+      const rM0 = await LT("ordenar_por=margen");
       assert.strictEqual(rM0.cuerpo.ordenado_por, "margen");
       assert.ok(rM0.cuerpo.margen && rM0.cuerpo.margen.con_margen === 0 || rM0.cuerpo.margen.procesos_con_costo === 0 || true);
       const antesConMargen = rM0.cuerpo.resultados.filter((f) => f.margen_estimado && f.margen_estimado.valor != null).length;
@@ -45353,7 +45377,7 @@ async function main() {
       assert.ok(objetivo, "hace falta un proceso viable con baja de mercado en el corpus de prueba");
       const gSin = await invocarPost(apuF8, "/api/apu/guardar", { perfil: "helder", nombre: "sin costo", id_proceso: objetivo.id_del_proceso, items: [{ descripcion: "x", unidad: "m", cantidad: 1, precio_manual: 1000 }], config: { aiu_pct: 15, imprevistos_pct: 5, utilidad_pct: 5 }, total: 1000 }, CAB_TOKEN);
       assert.strictEqual(gSin.status, 200);
-      const rM1 = await L("ordenar_por=margen");
+      const rM1 = await LT("ordenar_por=margen");
       assert.strictEqual(rM1.cuerpo.margen.procesos_con_costo, 0, "un borrador sin costo directo NO habilita el margen (F8)");
       assert.ok(rM1.cuerpo.margen.borradores_sin_costo >= 1);
       const filaSin = rM1.cuerpo.resultados.find((f) => f.id_del_proceso === objetivo.id_del_proceso);
@@ -45363,7 +45387,7 @@ async function main() {
       const cfgM = { aiu_pct: 15, imprevistos_pct: 5, utilidad_pct: 5, modo_aiu: "aditivo", utilidad_minima_pct: 4 };
       const gCon = await invocarPost(apuF8, "/api/apu/guardar", { perfil: "helder", nombre: "con costo", id_proceso: objetivo.id_del_proceso, items: [{ descripcion: "x", unidad: "m", cantidad: 1, precio_manual: costoDirecto }], config: cfgM, total: Math.round(costoDirecto * 1.25), costo_directo: costoDirecto }, CAB_TOKEN);
       assert.strictEqual(gCon.status, 200);
-      const rM2 = await L("ordenar_por=margen");
+      const rM2 = await LT("ordenar_por=margen");
       assert.strictEqual(rM2.cuerpo.margen.procesos_con_costo, 1, "un borrador con costo (F8)");
       const primero = rM2.cuerpo.resultados[0];
       assert.strictEqual(primero.id_del_proceso, objetivo.id_del_proceso, "el único proceso con costo calculado encabeza el orden por margen");
@@ -45426,7 +45450,7 @@ async function main() {
       {
         // R-01b (27-sep-2026): el piso MÁS su IVA de la utilidad, que es lo que la entidad compara con su presupuesto
         const bmaxEsperada = Math.max(0, Math.round((1 - (pt.cifras.piso_rentable + pt.cifras.iva_utilidad.iva_del_piso) / objetivo.cuantia_cop) * 10000) / 100);
-        const rA = await L("");
+        const rA = await LT("");
         const filaA = rA.cuerpo.resultados.find((f) => f.id_del_proceso === objetivo.id_del_proceso);
         assert.ok(filaA && filaA.baja_maxima, "cada fila publica su baja_maxima");
         assert.strictEqual(filaA.baja_maxima.origen, "apu", "con borrador con costo la baja máxima sale del APU");
@@ -45439,7 +45463,7 @@ async function main() {
         if (ajP) assert.ok(objetivoNoPredice ? ajP.factor === 1 && /apenas predice quién gana/.test(ajP.motivo) : /presupuesto guardado/.test(ajP.motivo),
           `el motivo dice de dónde sale el paso de precio (${objetivo.modalidad_de_contratacion}): «${ajP.motivo}»`);
         // el APU manda sobre la declarada
-        const rD = await L("baja_max=1");
+        const rD = await LT("baja_max=1");
         const filaD = rD.cuerpo.resultados.find((f) => f.id_del_proceso === objetivo.id_del_proceso);
         assert.strictEqual(filaD.baja_maxima.origen, "apu");
         assert.strictEqual(filaD.baja_maxima.valor, bmaxEsperada);
@@ -45458,7 +45482,7 @@ async function main() {
           const otroId = rA.cuerpo.resultados.find((f) => f.id_del_proceso !== objetivo.id_del_proceso).id_del_proceso;
           const gOtro = await invocarPost(apuF8, "/api/apu/guardar", { perfil: "helder", nombre: "otro pliego", id_proceso: otroId, items: [{ descripcion: "x", unidad: "m", cantidad: 1, precio_manual: 1000 }], config: { ...cfgM, variante_iva: "sin_iva" } }, CAB_TOKEN);
           assert.strictEqual(gOtro.status, 200);
-          const rV = await L("");
+          const rV = await LT("");
           const conGan = rV.cuerpo.resultados.filter((f) => f.id_del_proceso !== otroId && f.ganancia && f.ganancia.valor != null);
           assert.ok(conGan.length > 0, "el caso necesita tarjetas con ganancia");
           assert.ok(conGan.every((f) => f.ganancia.iva_utilidad && f.ganancia.iva_utilidad.caso === "no_se_sabe"),
@@ -45482,7 +45506,7 @@ async function main() {
           const gS = await invocarPost(apuF8, "/api/apu/guardar", { perfil: "helder", nombre: "sobre el presupuesto", id_proceso: filaRef.id_del_proceso,
             items: [{ descripcion: "x", unidad: "m", cantidad: 1, precio_manual: Math.round(po) }], config: { ...cfgM, variante_iva: "sin_iva" }, total: Math.round(po * 1.25), costo_directo: Math.round(po) }, CAB_TOKEN);
           assert.strictEqual(gS.status, 200);
-          const fS = (await L("ordenar_por=margen")).cuerpo.resultados.find((f) => f.id_del_proceso === filaRef.id_del_proceso) || {};
+          const fS = (await LT("ordenar_por=margen")).cuerpo.resultados.find((f) => f.id_del_proceso === filaRef.id_del_proceso) || {};
           await redis.del(CLAVES.apuPresupuesto("helder", gS.cuerpo.id));
           assert.ok(fS.ganancia && fS.ganancia.veredicto === "pierde" && fS.ganancia.perdida_al_precio_de_referencia === false && /se rechaza/.test(fS.ganancia.frase),
             `mínimo sobre el presupuesto: la tarjeta, en rojo y con el motivo → ${fS.ganancia && fS.ganancia.perdida_al_precio_de_referencia} «${fS.ganancia && fS.ganancia.frase}»`);
@@ -69777,6 +69801,205 @@ okIP(/no los permite el pliego|pliego no lo permite/.test(cP30.nota || ""), `el 
     }
     if (fallasS.length) throw new Error(`unidad el mínimo sigue a la casilla: ${fallasS.length} comprobaciones fallan:\n  - ${fallasS.join("\n  - ")}`);
     console.log("· unidad el mínimo sigue a la casilla de lo subcontratado: una regla de cuánto va a costo (costo − base del AIU; sin base, 0), el mínimo con la utilidad completa es el precio del motor en los dos modos y con la casilla en las dos posiciones, el piso del precio sugerido y «lo que deja» con la misma base (cuadra con el panel al peso), el viaje Precios → guardar → expediente y lista dice lo mismo con la casilla apagada y encendida, un borrador sin base no adivina, y subir un APU, la IA y el descuento calculan con su mínimo");
+  }
+
+  bqSinBuscar: { if (!corre("unidad lo que no se buscó ni se midió")) break bqSinBuscar;
+    /* LO QUE NO SE BUSCÓ NI SE MIDIÓ NO SE DICE COMO RESULTADO (27-dic-2026). (1) Con el catálogo de precios sin
+       cargar (en producción, GET /api/apu?op=catalogo → 503), el buscador de Precios respondía «Sin resultados en el
+       catálogo…» sin haber buscado. (2) Con el proceso fuera de la lista viva, «¿Puede presentarse?» pintaba «No se pudo
+       calcular · Volver a intentar», y reintentar no cambia nada; el servidor daba además la misma respuesta cuando solo
+       había fallado la lectura de la lista. Se ejecutan la pantalla real (public/app.js en una máquina virtual),
+       public/expediente.js y el manejador real del simulador. */
+    const asentarSB = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
+    const respSB = (status, cuerpo) => ({ status, ok: status >= 200 && status < 300, headers: { get: () => "application/json" }, json: async () => cuerpo, text: async () => JSON.stringify(cuerpo) });
+    const CAT_503 = { ok: false, cargado: false, error: "El catálogo de precios todavía no está cargado." };
+    const CAT_OK = { ok: true, cargado: true, items: [{ codigo: "INV-210.1", descripcion: "Excavación sin clasificar de la explanación", unidad: "m3", capitulo: "Explanaciones" }],
+      regiones: [], insumos: [], departamentos: [], departamentos_con_region: [], totales: {} };
+
+    const XP = require("../public/expediente.js");
+    const textoSB = (h) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const ex = (clave, titulo, estado) => ({ clave, titulo, exige: "1,2", suyo: "3,1", suyo_rotulo: "La suya", estado });
+
+    /* (a) el buscador de Precios, por los mismos manejadores que pulsa el dueño */
+    let catalogo = [503, CAT_503], sinRed = false, soltar = null;
+    const cuerposSim = [];
+    const fetchSB = async (url, opc = {}) => {
+      const u = String(url);
+      if (u.includes("/api/apu?op=catalogo")) {
+        if (sinRed) throw new TypeError("Failed to fetch");
+        if (catalogo === "pendiente") return new Promise((res) => { soltar = res; });
+        if (catalogo === "html") return { status: 200, ok: true, headers: { get: () => "text/html" }, json: async () => { throw new SyntaxError("Unexpected token <"); }, text: async () => "<html></html>" };
+        return respSB(...catalogo);
+      }
+      if (u.includes("op=cargar-catalogo")) return respSB(200, { ok: true, escrito: true, insumos: 1, items: 1, regiones: 1, comandos_redis: 1 });
+      if (u.includes("op=consorcio-simular")) { cuerposSim.push(JSON.parse(opc.body)); return respSB(200, { ok: true, integrantes: [], exigencias: null, recomendacion: null, proceso_encontrado: null }); }
+      if (u.includes("op=consorcio")) return respSB(200, { ok: true, consorcios: [], candidatos: [{ id: "genesis", nombre: "Génesis" }] });
+      return new Promise(() => {});
+    };
+    const clasesSB = (...de) => { const c = new Set(de); return { add: (...x) => x.forEach((y) => c.add(y)), remove: (...x) => x.forEach((y) => c.delete(y)), contains: (x) => c.has(x),
+      toggle: (x, f) => { const on = f === undefined ? !c.has(x) : !!f; if (on) c.add(x); else c.delete(x); return on; } }; };
+    const nuevaApp = () => {
+      const X = appEnVm(["cargarCatalogo", "cargarCatalogoApu", "reintentarCatalogo", "cargarPresentarse", "simularConSocio", "htmlResultadoSocio", "fijarExp: (d) => { segExpDatos = d; }"], { fetch: fetchSB, conIds: true });
+      X.porId("buscar-nota").classList = clasesSB("hidden");
+      X.porId("buscar-lista").classList = clasesSB("hidden");
+      return X;
+    };
+    const buscar = (X, q) => { X.porId("buscar-item").value = q; X.disparar("buscar-item", "input", {}); return X.porId("buscar-lista").innerHTML; };
+    let detenidas = 0, focos = 0;
+    const pulsarReintento = (X) => X.disparar("buscar-lista", "click", { stopPropagation() { detenidas++; }, target: { closest: (c) => (c.includes("data-recargar-catalogo") ? {} : null) } });
+    const A = nuevaApp();
+    A.porId("buscar-item").focus = () => { focos++; };
+    const mientras = buscar(A, "excavacion");
+    assert.ok(/todavía se está cargando/.test(mientras) && !/Sin resultados/.test(mientras), `mientras carga no se anuncia un resultado (MUTACIÓN: «Sin resultados»): ${mientras}`);
+    await A.expuesto.cargarCatalogo().catch(() => {});
+    assert.ok(/no está cargado/.test(A.porId("buscar-lista").innerHTML), "al fallar la carga, la lista abierta deja de decir «se está cargando»");
+    const sinCatalogo = buscar(A, "excavacion");
+    assert.ok(/no está cargado, así que no se buscó/.test(sinCatalogo) && !/Sin resultados/.test(sinCatalogo), `sin catálogo no se ha buscado (MUTACIÓN: «Sin resultados»): ${sinCatalogo}`);
+    assert.ok(/«Cargar catálogo APU»/.test(sinCatalogo) && /data-recargar-catalogo/.test(sinCatalogo) && !/Redis/i.test(sinCatalogo), `dice qué hacer, sin jerga: ${sinCatalogo}`);
+    A.disparar("btn-agregar", "click", {});
+    const nota = A.porId("buscar-nota").textContent;
+    assert.ok(/no se buscó/.test(nota) && !/Sin resultados/.test(nota), `«Añadir» tampoco afirma que no hay: ${nota}`);
+    catalogo = "pendiente";
+    pulsarReintento(A);
+    await asentarSB();
+    assert.strictEqual(detenidas, 1, "sin detener el clic, el cierre «clic fuera» esconde la lista (comprobado en Chromium)");
+    assert.strictEqual(focos, 1, "el foco vuelve al campo: el botón pulsado desaparece al repintar");
+    assert.ok(/todavía se está cargando/.test(A.porId("buscar-lista").innerHTML), "al reintentar, la lista deja de decir que falló (MUTACIÓN: no repintar al empezar)");
+    A.porId("accion-mensaje").textContent = "Aviso de un cálculo.";
+    soltar(respSB(200, CAT_OK));
+    await asentarSB();
+    assert.ok(/Excavación sin clasificar/.test(A.porId("buscar-lista").innerHTML), `«Volver a intentar» trae el resultado de la misma búsqueda: ${A.porId("buscar-lista").innerHTML}`);
+    assert.ok(A.porId("buscar-nota").classList.contains("hidden"), "la nota de «Añadir» no sigue diciendo que falta un catálogo que ya llegó");
+    assert.strictEqual(A.porId("accion-mensaje").textContent, "Aviso de un cálculo.", "reintentar desde el buscador no borra el aviso de un cálculo");
+    assert.ok(/Sin resultados/.test(buscar(A, "zzzz")), "con el catálogo cargado y sin coincidencias, «Sin resultados» sigue siendo la respuesta");
+    // sin red no se sabe si está cargado: no se afirma que falte
+    sinRed = true;
+    const B = nuevaApp();
+    await B.expuesto.cargarCatalogo().catch(() => {});
+    const sinSenal = buscar(B, "excavacion");
+    assert.ok(/no se pudo cargar/i.test(sinSenal) && !/no está cargado|Sin resultados/.test(sinSenal), `sin red: ${sinSenal}`);
+    sinRed = false;
+    // lo que no es la lista, la configuración rota y el fallo del almacén: cada uno se dice sin jerga y con lo que hay que hacer
+    for (const [caso, resp, conBoton, dice] of [
+      ["200 que no es JSON", "html", true, /no se buscó/],
+      ["configuración", [503, { ok: false, error: "Faltan credenciales de Upstash Redis en el despliegue." }], false, /fuera de servicio/],
+      ["el almacén falla", [503, { ok: false, error: "No se pudo leer el catálogo: Redis respondió 500: x" }], true, /no se buscó/]]) {
+      catalogo = resp;
+      const E = nuevaApp();
+      await E.expuesto.cargarCatalogo().catch(() => {});
+      const h = buscar(E, "excavacion");
+      assert.ok(dice.test(h) && !/todavía se está cargando|Sin resultados/.test(h) && !/Redis respondió/.test(h), `${caso}: ${h}`);
+      assert.strictEqual(/data-recargar-catalogo/.test(h), conBoton, `${caso}: «Volver a intentar» solo si reintentar puede servir: ${h}`);
+    }
+    // quien administra pulsa «Cargar catálogo APU»: el buscador se entera sin recargar la página
+    const CAT_DEP = { ...CAT_OK, departamentos: ["AMAZONAS"] };
+    catalogo = [503, CAT_503];
+    const C = nuevaApp();
+    let valorDep = "";
+    Object.defineProperty(C.porId("departamento"), "innerHTML", { set() { valorDep = ""; }, get() { return ""; }, configurable: true });   // como un <select> real
+    Object.defineProperty(C.porId("departamento"), "value", { set(v) { valorDep = v; }, get() { return valorDep; }, configurable: true });
+    await C.expuesto.reintentarCatalogo();
+    assert.ok(/No se pudo cargar su catálogo/.test(C.porId("accion-mensaje").textContent), "de partida, el aviso de que no cargó");
+    catalogo = [200, CAT_DEP];
+    await C.expuesto.cargarCatalogoApu();
+    await asentarSB();
+    assert.strictEqual(C.porId("accion-mensaje").textContent, "", "cargado el catálogo, el aviso de que no cargó se retira");
+    assert.ok(/Excavación sin clasificar/.test(buscar(C, "excavacion")), "después de «Cargar catálogo APU» el buscador usa el catálogo nuevo (MUTACIÓN: sigue sin él hasta recargar)");
+    valorDep = "AMAZONAS";
+    C.porId("accion-mensaje").textContent = "Aviso de un cálculo.";
+    await C.expuesto.cargarCatalogoApu();
+    await asentarSB();
+    assert.strictEqual(valorDep, "AMAZONAS", "una segunda carga no borra el departamento con que se calcula");
+    assert.strictEqual(C.porId("accion-mensaje").textContent, "Aviso de un cálculo.", "«Cargar catálogo APU» no borra el aviso de un cálculo (MUTACIÓN: msgApu(\"\"))");
+
+    // la pantalla manda el expediente guardado, para que el simulador halle la publicación vigente
+    const H = nuevaApp();
+    H.porId("f-perfil").value = "helder";
+    const pSB = { id: "CO1.REQ.SB1", proceso: { id_del_portafolio: "CO1.BDOS.SB", nombre: "Construcción de placa huella" }, guia: { exigencias: [ex("liquidez", "Liquidez mínima", "cumple")] } };
+    H.expuesto.fijarExp({ proceso: pSB });
+    await H.expuesto.cargarPresentarse(pSB);
+    await asentarSB();
+    await H.expuesto.simularConSocio("CO1.REQ.SB1", "genesis", "");
+    await H.expuesto.simularConSocio("CO1.REQ.SB1", "genesis", "40");
+    assert.deepStrictEqual(cuerposSim.map((c) => c.expediente), Array(3).fill({ portafolio: "CO1.BDOS.SB", nombre: "Construcción de placa huella" }), "las tres consultas llevan el expediente");
+    const sinSimular = textoSB(H.expuesto.htmlResultadoSocio("CO1.REQ.SB1", { ok: true, integrantes: [], exigencias: null, recomendacion: null, proceso_encontrado: null }, { nombre: "Génesis" }, 50));
+    assert.ok(/Con Génesis/.test(sinSimular) && !/%/.test(sinSimular), `sin simulación no hay reparto que decir: ${sinSimular}`);
+    const simulado = textoSB(H.expuesto.htmlResultadoSocio("CO1.REQ.SB1", { ok: true, integrantes: [{ perfilId: "helder", participacion: 60 }, { perfilId: "genesis", participacion: 40 }], exigencias: [] }, { nombre: "Génesis" }, 40));
+    assert.ok(/Con Génesis \(60 % y 40 %\)/.test(simulado), `con simulación, el reparto sigue: ${simulado}`);
+
+    /* (b) «¿Puede presentarse?» con un proceso que el simulador ya no tiene */
+    const reqsSB = [{ clave: "registro", titulo: "Registro de proponente", estado: "cumple" }, { clave: "capacidad", titulo: "Capacidad de contratación", estado: "cumple" }];
+    const proc = (cerrado, endeudamiento = "cumple") => ({ id: "CO1.REQ.9", cerrado, guia: { requisitos: reqsSB, exigencias: [ex("experiencia_general", "Experiencia general", "revisar"),
+      ex("liquidez", "Liquidez mínima", "cumple"), ex("endeudamiento", "Endeudamiento máximo", endeudamiento), ex("cobertura", "Cobertura de intereses", "cumple")] } });
+    const socia = (nombre, r) => ({ socio: { id: nombre.toLowerCase(), nombre }, r });
+    const noEsta = (nombre) => socia(nombre, { ok: true, integrantes: [], exigencias: null, recomendacion: null, proceso_encontrado: false });
+    const sinReintento = (h) => !/data-seg-presentarse-reintentar|No se pudo calcular|vuelva a intentar|Falta medir con sus socias/i.test(h);
+    const cerrado = XP.htmlPuedePresentarse(proc(true), { filas: [noEsta("Génesis"), noEsta("PRODIAC")] });
+    assert.ok(/● Cerró El plazo para entregar la oferta ya pasó\./.test(textoSB(cerrado)) && /Con Génesis y PRODIAC no se mide: el proceso ya cerró\./.test(textoSB(cerrado)), `el proceso cerrado se dice cerrado: ${textoSB(cerrado)}`);
+    assert.ok(sinReintento(cerrado), `y no se ofrece reintentar (MUTACIÓN: «Volver a intentar»): ${textoSB(cerrado)}`);
+    // cerrado y la consulta de una socia falla: el fallo se dice y se reintenta; no se achaca al cierre (las demás sí se miden)
+    const conFallo = XP.htmlPuedePresentarse(proc(true), { filas: [{ socio: { id: "g", nombre: "Génesis" }, error: "Sin conexión." }, noEsta("PRODIAC")] });
+    assert.ok(/data-seg-presentarse-reintentar/.test(conFallo) && /Sin conexión\./.test(conFallo) && !/Con Génesis[^.]*no se mide/.test(textoSB(conFallo)), `cerrado y la consulta falla: ${textoSB(conFallo)}`);
+    for (const estado of [{ filas: [], sin_socias: true }, { filas: [], consorcio: true }]) {
+      const h = XP.htmlPuedePresentarse(proc(true), estado);
+      assert.ok(!/Para ver con quién alcanza|para probar otra combinación/.test(h), `cerrado, no se aconseja armar consorcio: ${textoSB(h)}`);
+    }
+    const fuera = XP.htmlPuedePresentarse(proc(null, "no_cumple"), { filas: [noEsta("Génesis")] });
+    assert.ok(sinReintento(fuera) && /ya no está en la lista viva/.test(fuera) && !/cerró/i.test(textoSB(fuera)), `fuera de la lista y sin fecha que lo cierre, no se afirma que cerró: ${textoSB(fuera)}`);
+    assert.ok(/● Por saber Solo no alcanza: endeudamiento máximo/.test(textoSB(fuera)), `lo de «solo» se sigue diciendo: ${textoSB(fuera)}`);
+    const ilegible = XP.htmlPuedePresentarse(proc(null), { filas: [socia("Génesis", { ok: true, integrantes: [], exigencias: null, recomendacion: null, proceso_encontrado: null, exigencias_motivo: "No se pudo leer la lista de procesos abiertos." })] });
+    assert.ok(/data-seg-presentarse-reintentar/.test(ilegible) && /No se pudo leer la lista de procesos abiertos\./.test(ilegible) && !/ya no está|cerró/i.test(textoSB(ilegible)), `la lectura que falló sí se reintenta: ${textoSB(ilegible)}`);
+
+    /* (c) el manejador distingue «no está» de «no pude leer la lista» */
+    const mockSB = crearMockUpstash();
+    const puertoSB = await escuchar(mockSB.server);
+    const urlPrevSB = process.env.UPSTASH_REDIS_REST_URL;
+    process.env.UPSTASH_REDIS_REST_URL = `http://127.0.0.1:${puertoSB}`;
+    const listarSB = require("../lib/handlers/procesos/listar.js");
+    const corpusReal = listarSB.cargarCorpus;
+    try {
+      const simSB = require("../lib/handlers/perfil/consorcio.js");
+      const pedir = (proceso) => invocarPost((req, res) => simSB(req, res, { op: "consorcio-simular" }), "/api/perfil?op=consorcio-simular",
+        { integrantes: [{ perfilId: "helder" }, { perfilId: "genesis" }], proceso, recomendar: true }, CAB_TOKEN);
+      const sinCorpus = await pedir("CO1.REQ.SB1");
+      assert.ok(sinCorpus.status === 200 && sinCorpus.cuerpo.proceso_encontrado === null, `sin lista que leer no se dice que no está (MUTACIÓN: false): ${JSON.stringify(sinCorpus.cuerpo).slice(0, 200)}`);
+      const { escribirChunks, escribirJSON } = require("../lib/almacen.js");
+      const rSB = crearRedis({});
+      await escribirChunks(rSB, (i) => CLAVES.chunk("2026-12", i), 0, [{ _k: "CO1.REQ.SB1", id_del_proceso: "CO1.REQ.SB1", fecha_de_publicacion_del: "2026-12-01T00:00:00.000",
+        nombre_del_procedimiento: "Construcción de placa huella", modalidad_de_contratacion: "Licitación pública", precio_base: "900000000", codigo_principal_de_categoria: "V1.72141000", tipo_de_contrato: "Obra" }]);
+      await escribirJSON(rSB, CLAVES.meta, { last_sync: new Date().toISOString(), last_full: new Date().toISOString() });
+      assert.strictEqual((await pedir("CO1.REQ.NO-ESTA")).cuerpo.proceso_encontrado, false);
+      /* guardado desde el borrador: SECOP II le dio otro número al definitivo, que es el único que queda en la lista */
+      const def = { _k: "CO1.REQ.SB2", id_del_proceso: "CO1.REQ.SB2", id_del_portafolio: "CO1.BDOS.SB", fecha_de_publicacion_del: "2026-12-10T00:00:00.000",
+        nombre_del_procedimiento: "Construcción de placa huella", modalidad_de_contratacion: "Licitación pública", precio_base: "900000000" };
+      await escribirChunks(rSB, (i) => CLAVES.chunk("2026-11", i), 0, [def]);
+      assert.strictEqual((await pedir("CO1.REQ.BORRADOR")).cuerpo.proceso_encontrado, false, "sin el expediente no hay cómo hallarlo");
+      const conExp = (await invocarPost((req, res) => simSB(req, res, { op: "consorcio-simular" }), "/api/perfil?op=consorcio-simular",
+        { integrantes: [{ perfilId: "helder" }, { perfilId: "genesis" }], proceso: "CO1.REQ.BORRADOR", expediente: { portafolio: "CO1.BDOS.SB", nombre: "Construcción de placa huella" }, recomendar: true }, CAB_TOKEN)).cuerpo;
+      assert.strictEqual(conExp.proceso_encontrado, true, `con el expediente, la publicación vigente (MUTACIÓN: «ya no está»): ${JSON.stringify(conExp).slice(0, 200)}`);
+      /* el número del expediente sin el nombre no basta: en la lista puede quedar otra compra del mismo expediente */
+      const sinNombre = (await invocarPost((req, res) => simSB(req, res, { op: "consorcio-simular" }), "/api/perfil?op=consorcio-simular",
+        { integrantes: [{ perfilId: "helder" }, { perfilId: "genesis" }], proceso: "CO1.REQ.BORRADOR", expediente: { portafolio: "CO1.BDOS.SB", nombre: null }, recomendar: true }, CAB_TOKEN)).cuerpo;
+      assert.strictEqual(sinNombre.proceso_encontrado, false, "sin nombre no se elige por el expediente (MUTACIÓN: mide otra obra)");
+      /* con un bloque dañado, «no está» no se puede afirmar */
+      await rSB.set(CLAVES.chunk("2026-10", 0), "esto-no-es-un-bloque");
+      assert.strictEqual((await pedir("CO1.REQ.NO-ESTA")).cuerpo.proceso_encontrado, null, "lista leída a medias");
+      assert.strictEqual((await pedir("CO1.REQ.SB1")).cuerpo.proceso_encontrado, true, "lo que sí se leyó, se encuentra");
+      await rSB.del(CLAVES.chunk("2026-10", 0));
+      assert.strictEqual((await pedir("CO1.REQ.SB1")).cuerpo.proceso_encontrado, true);
+      listarSB.cargarCorpus = async () => { throw new Error("la lectura se cortó"); };
+      const roto = await pedir("CO1.REQ.SB1");
+      const conNumero = await invocarPost((req, res) => simSB(req, res, { op: "consorcio-simular" }), "/api/perfil?op=consorcio-simular",
+        { integrantes: [{ perfilId: "helder", participacion: 60 }, { perfilId: "genesis", participacion: 40 }], proceso: "CO1.REQ.SB1" }, CAB_TOKEN);
+      assert.strictEqual(conNumero.cuerpo.proceso_encontrado, null, "la simulación con número dice lo mismo (MUTACIÓN: false)");
+      assert.ok(roto.status === 200 && roto.cuerpo.proceso_encontrado === null && /No se pudo leer la lista/.test(roto.cuerpo.exigencias_motivo), `la lectura que falla: ${JSON.stringify(roto.cuerpo).slice(0, 200)}`);
+    } finally {
+      listarSB.cargarCorpus = corpusReal;
+      process.env.UPSTASH_REDIS_REST_URL = urlPrevSB;
+      if (mockSB.server.closeAllConnections) mockSB.server.closeAllConnections();
+      mockSB.server.close();
+    }
+    console.log("· unidad lo que no se buscó ni se midió: sin catálogo el buscador lo dice y no «Sin resultados», y con el proceso cerrado o fuera de la lista «¿Puede presentarse?» no ofrece reintentar; una lectura que falla sí");
   }
 
   bqIteraciones: {

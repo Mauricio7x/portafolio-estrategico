@@ -1227,6 +1227,14 @@
   const INDICADORES_PRESENTARSE = ["liquidez", "endeudamiento", "cobertura"];
   const TITULO_PRESENTARSE = Object.freeze({ experiencia_general: "Experiencia general", experiencia_especifica: "Experiencia específica",
     liquidez: "Liquidez mínima", endeudamiento: "Endeudamiento máximo", cobertura: "Cobertura de intereses" });
+  /* FUERA DE LA LISTA VIVA NO HAY QUÉ MEDIR (27-dic-2026). El simulador no tiene fila que juzgar: no es un fallo de la
+     consulta y reintentar no lo cambia (se pintaba «No se pudo calcular» con «Volver a intentar»). Si además la entrega ya
+     venció, el motivo es el cierre. `proceso_encontrado: false` = se leyó la lista y no está; `null` (no se pudo leer) sigue
+     siendo un fallo que se reintenta, cerrado o no. */
+  const MOTIVO_SIN_MEDIR = Object.freeze({
+    cerrado: "el proceso ya cerró",
+    sin_lista: "el proceso ya no está en la lista viva y la aplicación no puede volver a pasar sus cifras",
+  });
   // lo que hace falta leer del pliego para poder decir «Sí» y no se leyó, con su título y la nota del lector
   function sinLeerPresentarse(exigencias) {
     const lista = Array.isArray(exigencias) ? exigencias : [];
@@ -1282,6 +1290,7 @@
      La revisión adversaria del 27-sep-2026 tumbó la versión que contaba «revisar» y «por
      leer» como que alcanza: pintaba «Sí» sin haber comparado una sola cifra. */
   function alcanceOpcion(o) {
+    if (o.sin_medir) return "sin_medir";
     if (o.error) return "error";
     const casillas = casillasPresentarse(o.exigencias);
     const reqs = o.requisitos || [];
@@ -1297,6 +1306,7 @@
   }
   // lo que falta para decir «sí»: los títulos que no están en verde (la experiencia pide solo su cifra)
   function pendientesDe(o) {
+    if (o.sin_medir) return [];
     const casillas = casillasPresentarse(o.exigencias);
     const faltan = sinLeerPresentarse(o.exigencias).map((x) => `${x.titulo} (no se leyó en el pliego)`);
     for (const x of casillas) {
@@ -1311,17 +1321,21 @@
   /* una fila por opción: solo (o el consorcio de la barra), y cada socia con su respuesta del simulador */
   function opcionesPresentarse(p, socios, { consorcio = false } = {}) {
     const g = (p && p.guia) || null;
+    const cerrado = !!(p && p.cerrado === true);
     const solo = { tipo: "solo", nombre: consorcio ? "Este consorcio" : "Solo", suya: 100, del_socio: null, exigencias: g ? g.exigencias : null,
       requisitos: requisitosPresentarse(g ? g.requisitos : null), error: null, avisos: [] };
     const conSocias = (Array.isArray(socios) ? socios : []).map((s) => {
       const r = (s && s.r) || null;
       const rec = (r && r.recomendacion) || null;
       const est = r && r.puertas_app && r.puertas_app.estados ? r.puertas_app.estados : null;
+      /* una respuesta sin casillas es un fallo de la consulta, no un pliego sin leer (revisión adversaria) */
+      const fallo = (s && s.error) || (r && r.ok === false ? (r.error || "No se pudo calcular.") : null)
+        || (r && !Array.isArray(r.exigencias) ? (r.exigencias_motivo || "No se pudieron volver a pasar las cifras del pliego con esta socia.") : null);
+      // solo «se leyó la lista y no está» deja de medir: un fallo de la consulta se dice y se reintenta, cerrado o no
+      const sinMedir = r && r.proceso_encontrado === false ? (cerrado ? "cerrado" : "sin_lista") : null;
       return {
         tipo: "socio", id: (s && s.socio && s.socio.id) || null, nombre: (s && s.socio && s.socio.nombre) || "Socia",
-        /* una respuesta sin casillas es un fallo de la consulta, no un pliego sin leer (revisión adversaria) */
-        error: (s && s.error) || (r && r.ok === false ? (r.error || "No se pudo calcular.") : null)
-          || (r && !Array.isArray(r.exigencias) ? (r.exigencias_motivo || "No se pudieron volver a pasar las cifras del pliego con esta socia.") : null),
+        sin_medir: sinMedir, error: sinMedir ? null : fallo,
         suya: rec && rec.suya != null ? Number(rec.suya) : null, del_socio: rec && rec.del_socio != null ? Number(rec.del_socio) : null,
         provisional: !!(rec && rec.provisional),
         exigencias: r && Array.isArray(r.exigencias) ? r.exigencias : null,
@@ -1333,7 +1347,7 @@
     return [solo, ...conSocias].map((o) => {
       const casillas = casillasPresentarse(o.exigencias);
       // lo que no se leyó entra al resumen de la fila como «sin dato»: un «Cumple» con la mitad sin leer mentía
-      const sinLeer = o.error ? [] : sinLeerPresentarse(o.exigencias);
+      const sinLeer = o.error || o.sin_medir ? [] : sinLeerPresentarse(o.exigencias);
       const faltaDe = (exp) => sinLeer.filter((x) => esExperiencia(x.clave) === exp).map(() => "sin_dato");
       return { ...o, alcance: alcanceOpcion(o), pendientes: pendientesDe(o), sin_leer: sinLeer,
         experiencia: peorEstado([...casillas.filter((x) => esExperiencia(x.clave)).map(estadoVisible), ...faltaDe(true)]),
@@ -1388,7 +1402,9 @@
      cuando SOLO no alcanza: si solo falta confirmar y con una socia alcanza, se dice «Puede ir
      con socio», porque «necesita» afirmaría que solo no puede. */
   const conPunto = (t) => `${String(t).replace(/[.\s]+$/, "")}.`;
-  function veredictoPresentarse(opciones, { cargando = false, consultadas = 0, sinCasillas = false, sinSocias = false, consorcio = false } = {}) {
+  function veredictoPresentarse(opciones, { cargando = false, consultadas = 0, sinCasillas = false, sinSocias = false, consorcio = false, cerrado = false } = {}) {
+    // con la entrega vencida no hay «puede ir»: la cabecera ya dice «Cerró» y este bloque dice lo mismo (las filas medidas se ven)
+    if (cerrado) return { clase: "exp-estado-nd", chip: "Cerró", frase: "El plazo para entregar la oferta ya pasó." };
     if (sinCasillas) return { clase: "exp-estado-nd", chip: "Por saber", frase: "Falta información: todavía no hay cifras del pliego para comparar con su registro." };
     const solo = opciones.find((o) => o.tipo === "solo");
     const esCons = !!(solo && solo.nombre === "Este consorcio");
@@ -1424,10 +1440,12 @@
        expediente, o `op=consorcio` falló), es «sin dato», no «no»: «Por saber», con qué falta */
     const socias = opciones.filter((o) => o.tipo === "socio");
     const noSocias = socias.filter((o) => o.alcance === "no"), fallidas = socias.filter((o) => o.alcance === "error");
+    const sinMedir = socias.filter((o) => o.sin_medir);
     const tampoco = noSocias.map((o) => `Con ${o.nombre}, tampoco: ${conPunto(enLista(rojosDe(o)) || "algo sigue en rojo")}`).join(" ");
     if (soloNo && socias.length && noSocias.length === socias.length) return { clase: "exp-estado-mal", chip: "No alcanza", frase: `${soloNo} ${tampoco}` };
     if (soloNo && !socias.length && (sinSocias || consorcio)) return { clase: "exp-estado-mal", chip: "No alcanza", frase: soloNo };
     if (soloNo && fallidas.length) return { clase: "exp-estado-nd", chip: "Por saber", frase: `${soloNo}${tampoco ? ` ${tampoco}` : ""} Con ${enLista(fallidas.map((o) => o.nombre))} no se pudo calcular: vuelva a intentarlo.` };
+    if (soloNo && sinMedir.length) return { clase: "exp-estado-nd", chip: "Por saber", frase: `${soloNo}${tampoco ? ` ${tampoco}` : ""} Con ${enLista(sinMedir.map((o) => o.nombre))} no se mide: ${conPunto(MOTIVO_SIN_MEDIR[sinMedir[0].sin_medir])}` };
     if (soloNo) return { clase: "exp-estado-nd", chip: "Por saber", frase: `${soloNo} Falta medir con sus socias.` };
     return { clase: "exp-estado-nd", chip: "Por saber", frase: "Falta información para decirlo." };
   }
@@ -1439,7 +1457,8 @@
     const cargando = !!(estado && estado.cargando);
     const socios = estado && Array.isArray(estado.filas) ? estado.filas : [];
     const opciones = opcionesPresentarse(p, socios, { consorcio });
-    const v = veredictoPresentarse(opciones, { cargando, consultadas: socios.length, sinCasillas: !casillas.length, sinSocias, consorcio });
+    const cerrado = !!(p && p.cerrado === true);
+    const v = veredictoPresentarse(opciones, { cargando, consultadas: socios.length, sinCasillas: !casillas.length, sinSocias, consorcio, cerrado });
     const reqsSolo = opciones[0].requisitos || [];
     const estadoHtml = (e) => (e ? chipEstado(claseEstado(e), palabraEstado(e)) : "—");
     const donde = (x) => (x.pagina != null || x.documento ? ` <span class="exp-seccion-nota">(${x.pagina != null ? `pág. ${esc(x.pagina)}` : ""}${x.pagina != null && x.documento ? ", " : ""}${x.documento ? esc(x.documento) : ""})</span>` : "");
@@ -1469,11 +1488,14 @@
       + reqsSolo.map((r, i) => `<li class="exp-fila-dato"><b>${esc(r ? r.titulo : REQUISITOS_PRESENTARSE[i] === "registro" ? "Registro de proponente" : "Capacidad de contratación")}:</b> ${estadoHtml(r ? r.estado : "sin_dato")}</li>`).join("");
     const resultado = (o) => (o.alcance === "error" ? chipEstado("exp-estado-nd", "No se pudo calcular")
       : o.alcance === "si" ? chipEstado("exp-estado-ok", "Alcanza") : o.alcance === "no" ? chipEstado("exp-estado-mal", "No alcanza") : chipEstado("exp-estado-falta", "Por confirmar"));
-    const filasOpciones = opciones.map((o) => `<li class="exp-fila-dato"><b>${o.tipo === "solo" ? esc(o.nombre) : `Con ${esc(o.nombre)}`}</b> ${resultado(o)}
+    const sinMedir = opciones.filter((o) => o.sin_medir);
+    const filasOpciones = opciones.filter((o) => !o.sin_medir).map((o) => `<li class="exp-fila-dato"><b>${o.tipo === "solo" ? esc(o.nombre) : `Con ${esc(o.nombre)}`}</b> ${resultado(o)}
         <br><span class="exp-seccion-nota">Reparto: ${esc(repartoTexto(o))} · Experiencia:</span> ${estadoHtml(o.experiencia)} <span class="exp-seccion-nota">· Indicadores:</span> ${estadoHtml(o.indicadores)} <span class="exp-seccion-nota">· Registro y capacidad:</span> ${estadoHtml(o.registro_capacidad)}
         ${o.alcance === "error" ? `<br><span class="exp-seccion-nota">${esc(o.error)}</span> <button type="button" class="exp-doc-enlace" data-seg-presentarse-reintentar="${esc(p && p.id)}">Volver a intentar</button>` : ""}
         ${o.alcance === "por_confirmar" && o.pendientes.length ? `<br><span class="exp-seccion-nota">Falta confirmar: ${esc(o.pendientes.join(", "))}.</span>` : ""}
-        ${o.avisos.map((a) => `<br><span class="exp-seccion-nota">${esc(a)}</span>`).join("")}</li>`).join("");
+        ${o.avisos.map((a) => `<br><span class="exp-seccion-nota">${esc(a)}</span>`).join("")}</li>`).join("")
+      // las socias que no se miden van juntas en una línea: el motivo es del proceso, el mismo para todas
+      + (sinMedir.length ? `<li class="exp-fila-dato"><span class="exp-seccion-nota">Con ${esc(enLista(sinMedir.map((o) => o.nombre)))} no se mide: ${esc(conPunto(MOTIVO_SIN_MEDIR[sinMedir[0].sin_medir]))}</span></li>` : "");
     const hayExperiencia = casillas.some((x) => esExperiencia(x.clave));
     return `<section class="exp-seccion" data-seg-presentarse="${esc(p && p.id)}">
       <h3 class="exp-seccion-titulo">¿Puede presentarse?</h3>
@@ -1486,7 +1508,7 @@
       <p class="exp-subtitulo">${consorcio ? "Este consorcio" : "Solo o en consorcio"}</p>
       <ul class="exp-filas-datos">${filasOpciones}</ul>
       ${cargando ? `<p class="exp-seccion-nota" role="status">Pasando las cifras del pliego con cada socia…</p>` : ""}
-      ${consorcio ? `<p class="exp-seccion-nota">Este perfil ya reúne varias empresas: para probar otra combinación, arme el consorcio en Mi empresa.</p>`
+      ${cerrado ? "" : consorcio ? `<p class="exp-seccion-nota">Este perfil ya reúne varias empresas: para probar otra combinación, arme el consorcio en Mi empresa.</p>`
         : sinSocias ? `<p class="exp-seccion-nota">Para ver con quién alcanza, cargue en Mi empresa el registro de proponente de una socia.</p>` : ""}`}
       ${hayExperiencia ? `<p class="exp-seccion-nota">La experiencia nunca se da por cumplida: la aplicación compara la cifra, pero que los contratos sean del tipo de obra que pide el pliego lo confirma usted en el pliego y en las actas.</p>` : ""}
       <p class="exp-seccion-nota">Calculado hoy con el pliego leído. «Alcanza» quiere decir que del pliego se leyeron la experiencia, la liquidez, el endeudamiento y la cobertura de intereses, y que todo lo leído está en verde; no reemplaza la revisión del pliego.</p>
