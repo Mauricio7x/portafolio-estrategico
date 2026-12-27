@@ -7540,7 +7540,7 @@
     for (const socio of socias) {
       let fila;
       try {
-        const r = await api("/api/perfil?op=consorcio-simular", { method: "POST", body: { integrantes: [{ perfilId: actual }, { perfilId: socio.id }], proceso: p.id, origen: "presentarse", recomendar: true } });
+        const r = await api("/api/perfil?op=consorcio-simular", { method: "POST", body: { integrantes: [{ perfilId: actual }, { perfilId: socio.id }], proceso: p.id, expediente: expedienteDe(p.id), origen: "presentarse", recomendar: true } });
         fila = { socio, r };
       } catch (e) { fila = { socio, error: fraseDeFallo(e) }; }
       filas.push(fila);
@@ -7554,6 +7554,13 @@
       return { ok: false, parte: null, aviso: `La parte del socio va de ${PARTE_SOCIO_MIN} a ${PARTE_SOCIO_MAX} %: corríjala y vuelva a elegir el socio.` };
     }
     return { ok: true, parte: Math.round(n), aviso: null };
+  }
+  /* lo que el simulador necesita para hallar la publicación vigente de un proceso guardado (con otro número en SECOP II) */
+  function expedienteDe(id) {
+    const g = segExpDatos && segExpDatos.proceso && segExpDatos.proceso.id === id ? segExpDatos.proceso
+      : ((ultimoSeguimiento && ultimoSeguimiento.procesos) || []).find((x) => x.id === id);
+    const f = g && g.proceso;
+    return f && f.id_del_portafolio ? { portafolio: f.id_del_portafolio, nombre: f.nombre } : undefined;
   }
   async function simularConSocio(id, socioId, parteSocio) {
     const caja = cajaSocioDe(id);
@@ -7577,8 +7584,8 @@
     let r;
     try {
       r = await api("/api/perfil?op=consorcio-simular", { method: "POST", body: recomendar
-        ? { integrantes: [{ perfilId: actual }, { perfilId: socioId }], proceso: id, origen: "guia", recomendar: true }
-        : { integrantes: [{ perfilId: actual, participacion: 100 - parte }, { perfilId: socioId, participacion: parte }], proceso: id, origen: "guia" } });
+        ? { integrantes: [{ perfilId: actual }, { perfilId: socioId }], proceso: id, expediente: expedienteDe(id), origen: "guia", recomendar: true }
+        : { integrantes: [{ perfilId: actual, participacion: 100 - parte }, { perfilId: socioId, participacion: parte }], proceso: id, expediente: expedienteDe(id), origen: "guia" } });
     } catch (e) { res.innerHTML = `<p class="text-sm text-red-700">${esc(fraseDeFallo(e))}</p>`; return; }
     if (recomendar) {
       // la parte con la que el servidor simuló: la recomendada, o el 50 % si ningún reparto sirve
@@ -7646,7 +7653,10 @@
     const rojas = (guia.exigencias || []).filter((x) => x.accion && x.accion.tipo === "consorcio");
     const juntas = r.exigencias || [];
     const sinReparto = !!(r.recomendacion && r.recomendacion.suya == null);
-    const encabezado = `<p class="text-sm font-medium">Con ${esc(socio.nombre)} (${100 - parte} % y ${parte} %)${sinReparto ? " · ningún reparto alcanza; así quedan a partes iguales" : ""}</p>`;
+    // sin integrantes en la respuesta no se simuló nada: no hay reparto que decir (salía «50 % y 50 %» sin haberlo calculado)
+    const sinSimular = Array.isArray(r.integrantes) && !r.integrantes.length;
+    const encabezado = sinSimular ? `<p class="text-sm font-medium">Con ${esc(socio.nombre)}</p>`
+      : `<p class="text-sm font-medium">Con ${esc(socio.nombre)} (${100 - parte} % y ${parte} %)${sinReparto ? " · ningún reparto alcanza; así quedan a partes iguales" : ""}</p>`;
     if (r.proceso_encontrado === false) return `<p class="text-sm font-medium">Con ${esc(socio.nombre)}</p><p class="mt-1 text-sm text-gray-700">El proceso ya no está en la lista viva: la aplicación no puede volver a pasar sus cifras. Compárelas usted con las de la ficha.</p>`;
     if (!juntas.length) return `${encabezado}${bloqueRecDe(r)}<p class="mt-1 text-sm text-gray-700">La aplicación no pudo volver a pasar las cifras de este pliego con el socio. Compárelas usted con las de la ficha, o inténtelo de nuevo en un momento.</p>`;
     const sinLectura = juntas.every((x) => x.exige == null);
@@ -8317,6 +8327,9 @@
 
   /* ─────────────────────────── estado ──────────────────────────────── */
   let CATALOGO = null;      // respuesta de /api/apu/catalogo
+  let falloCatalogo = null; // por qué no cargó (27-dic-2026); null mientras carga o cuando cargó
+  let avisoCatalogo = "";   // el texto del aviso «no se pudo cargar»: cuando llegue el catálogo se retira ESE, no otro
+  let notaCatalogo = "";    // la nota de «Añadir» sobre el catálogo, para ponerla al día
   let PARAMETROS = null;    // respuesta de /api/apu?op=parametros (Fase 1: jornada, prestaciones, EPP)
   let filas = [];           // [{item_id, descripcion, unidad, cantidad, rendimiento_override}]
   let ultimoCalculo = null; // respuesta de /api/apu/calcular
@@ -8460,8 +8473,15 @@
 
   /* ────────────────────────── catálogo ─────────────────────────────── */
   async function cargarCatalogo() {
-    const r = await api("/api/apu?op=catalogo");
-    if (!r) return;
+    falloCatalogo = null;
+    repintarBusquedaAbierta();
+    let r;
+    try {
+      r = await api("/api/apu?op=catalogo");
+      // un 200 sin la lista (una página de otro, una respuesta cortada) es un fallo, no «todavía se está cargando» para siempre
+      if (!r || !Array.isArray(r.items)) throw Object.assign(new Error(errorDelServidor(r) || "El catálogo de precios llegó incompleto."), { cuerpo: r });
+    }
+    catch (e) { falloCatalogo = e; repintarBusquedaAbierta(); throw e; }
     CATALOGO = r;
     /* Los 526 APU de referencia del INVIAS llegan APARTE (`items_invias`) y
        aquí se JUNTAN a los del catálogo: el buscador, la tabla y los borradores
@@ -8482,6 +8502,7 @@
       || "Precios de referencia regionalizada, no cotizaciones: verifique contra cotización real antes de ofertar.";
 
     const dep = $("departamento");
+    const elegido = dep.value;   // una segunda carga (tras «Cargar catálogo APU») no puede borrar el departamento con que se calcula
     const conRegion = new Set(r.departamentos_con_region || []);
     /* El desplegable marca cuáles tienen precio de referencia y cuáles no. Sin
        la marca, elegir Chocó parecería exactamente igual de fiable que elegir
@@ -8491,6 +8512,10 @@
         const marca = conRegion.has(d) ? "" : " — sin región cotizada";
         return `<option value="${esc(d)}">${esc(d)}${esc(marca)}</option>`;
       }).join("");
+    if (elegido && (r.departamentos || []).includes(elegido)) dep.value = elegido;
+    if (avisoCatalogo && $("accion-mensaje").textContent === avisoCatalogo) msgApu("");
+    avisoCatalogo = "";
+    repintarBusquedaAbierta();
 
     // la normativa viaja con el catálogo: se pinta en cuanto llega
     pintarNormativa(r.normativa);
@@ -8837,8 +8862,43 @@
     });
   }
 
+  /* POR QUÉ NO SE PUDO BUSCAR (27-dic-2026); null = el catálogo está y la búsqueda sí corrió. Con el catálogo sin cargar el
+     buscador respondía «Sin resultados…» sin haber mirado un solo ítem. */
+  function motivoSinCatalogo() {
+    if (CATALOGO && Array.isArray(CATALOGO.items)) return null;
+    if (!falloCatalogo) return { texto: "El catálogo de precios todavía se está cargando: aún no se ha buscado.", reintentar: false };
+    if (falloCatalogo.cuerpo && falloCatalogo.cuerpo.cargado === false) {
+      return { texto: "El catálogo de precios no está cargado, así que no se buscó. " + (vistaVisitanteActiva
+        ? "Lo carga quien administra el sitio." : "Cárguelo en «Catálogo y cómo calculamos», con «Cargar catálogo APU»."), reintentar: true };
+    }
+    // «No se pudo leer el catálogo: …» repite lo mismo con el detalle técnico del servidor: aquí no se copia
+    const detalle = fraseDeFallo(falloCatalogo);
+    return { texto: "No se pudo cargar el catálogo de precios, así que no se buscó." + (/^No se pudo leer el catálogo/.test(detalle) ? "" : ` ${detalle}`),
+      reintentar: !(falloCatalogo.cuerpo && falloCatalogo.cuerpo.sitio_mal_configurado) };   // así no hay nada que reintentar
+  }
+  // la lista abierta dice lo que pasa AHORA con el catálogo (cargando, falló, ya llegó), no lo de la última tecla
+  function repintarBusquedaAbierta() {
+    const nota = $("buscar-nota");
+    if (notaCatalogo && nota.textContent === notaCatalogo && !nota.classList.contains("hidden")) {
+      const s = motivoSinCatalogo();
+      notaCatalogo = s ? s.texto : "";
+      if (s) notaBusqueda(s.texto); else nota.classList.add("hidden");
+    }
+    const q = $("buscar-item").value.trim();
+    if (q.length < 2 || $("buscar-lista").classList.contains("hidden")) return;
+    resultadosBusqueda = buscarEnCatalogo(q);
+    pintarBusqueda();
+  }
+
   function pintarBusqueda() {
     const lista = $("buscar-lista");
+    const sin = motivoSinCatalogo();
+    if (sin) {
+      lista.innerHTML = `<p class="px-3 py-2 text-xs text-gray-600">${esc(sin.texto)}</p>` + (sin.reintentar
+        ? `<button type="button" data-recargar-catalogo class="block w-full px-3 py-1.5 text-left text-xs font-medium underline hover:bg-gray-100">Volver a intentar</button>` : "");
+      lista.classList.remove("hidden");
+      return;
+    }
     if (!resultadosBusqueda.length) {
       lista.innerHTML = `<p class="px-3 py-2 text-xs text-gray-400">Sin resultados en el catálogo ni en los APU de referencia del INVIAS o del IDU. Cargue un Excel o cree el ítem calculando con un precio manual.</p>`;
       lista.classList.remove("hidden");
@@ -8908,6 +8968,13 @@
      que el click llegara al botón de la sugerencia */
   $("buscar-lista").addEventListener("mousedown", (e) => e.preventDefault());
   $("buscar-lista").addEventListener("click", (e) => {
+    if (e.target.closest("button[data-recargar-catalogo]")) {
+      // la lista se repinta en este mismo clic y el botón sale del documento: sin esto, el cierre «clic fuera» la escondería
+      e.stopPropagation();
+      $("buscar-item").focus();   // con teclado, el foco se perdía al desaparecer el botón
+      recargarCatalogo();
+      return;
+    }
     const btn = e.target.closest("button[data-cod]");
     if (btn) agregarItemCatalogo(btn.getAttribute("data-cod"));
   });
@@ -8921,6 +8988,8 @@
       notaBusqueda("Escriba al menos 2 caracteres en el campo de búsqueda: filtra el catálogo mientras escribe.");
       return;
     }
+    const sin = motivoSinCatalogo();
+    if (sin) { notaCatalogo = sin.texto; notaBusqueda(sin.texto); return; }
     if (!resultadosBusqueda.length) resultadosBusqueda = buscarEnCatalogo(q);
     if (!resultadosBusqueda.length) {
       notaBusqueda(`Sin resultados para «${q}» en el catálogo.`);
@@ -12152,7 +12221,8 @@
       pintarTabla(); // el catálogo aporta los rendimientos por defecto del placeholder
       msgApu("");
     } catch (e) {
-      msgApu(mensajeDeFallo(e, "cargar su catálogo de precios"), "error");
+      avisoCatalogo = mensajeDeFallo(e, "cargar su catálogo de precios");
+      msgApu(avisoCatalogo, "error");
     }
     // el departamento del proceso solo se puede fijar cuando el catálogo ya
     // llenó el desplegable: antes no existe la opción que hay que seleccionar
@@ -12169,17 +12239,23 @@
   /* «Reintentar» de Precios: repite la carga del catálogo, que es de lo que
      cuelga toda la pestaña. Se registra aquí (no dentro de `arrancarPrecios`) para
      que exista aunque la primera carga sea la que falló. */
-  if ($("accion-reintentar")) {
-    $("accion-reintentar").addEventListener("click", async () => {
-      try {
-        msgApu("Cargando su catálogo de precios…");
-        await cargarCatalogo();
-        pintarTabla();
-        msgApu("");
-      } catch (e) {
-        msgApu(mensajeDeFallo(e, "cargar su catálogo de precios"), "error");
-      }
-    });
+  if ($("accion-reintentar")) $("accion-reintentar").addEventListener("click", reintentarCatalogo);
+  async function reintentarCatalogo() {
+    try {
+      msgApu("Cargando su catálogo de precios…");
+      await cargarCatalogo();
+      pintarTabla();
+      msgApu("");
+    } catch (e) {
+      avisoCatalogo = mensajeDeFallo(e, "cargar su catálogo de precios");
+      msgApu(avisoCatalogo, "error");
+    }
+  }
+  /* Desde el buscador y tras «Cargar catálogo APU»: solo la copia del catálogo. Sin `msgApu` y sin repintar una tabla que ya
+     lo tenía: borraba el aviso de un cálculo dejando su total, y cerraba el desglose abierto. */
+  async function recargarCatalogo() {
+    const tenia = !!CATALOGO;
+    try { await cargarCatalogo(); if (!tenia) pintarTabla(); } catch { /* el buscador dice por qué */ }
   }
 
 
@@ -14453,6 +14529,8 @@
     // repintar desde el endpoint público: así lo que se ve es lo que hay en
     // Redis, no lo que el POST dijo que iba a escribir
     await cargarEstadoApu();
+    // el buscador y la tabla usan su propia copia del catálogo: sin esto seguirían sin él hasta recargar la página
+    await recargarCatalogo();
   }
 
   $("btn-apu-cargar").addEventListener("click", cargarCatalogoApu);
