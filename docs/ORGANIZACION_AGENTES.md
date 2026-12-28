@@ -741,6 +741,15 @@ Su ficha está en el § 5.1.
 
 Rutina: «Investigación · semanal».
 
+> **Desde el 27-dic-2026 el laboratorio de esta sección ya existe y no se construye otro**: la habilidad
+> `/investigar` y `docs/INVESTIGACION.md`. Cada corrida empieza por `node tools/investigacion/tablero.js` (qué
+> hay, qué tan comprobado está, qué ya se descartó) y `node tools/investigacion/revision.js`. Como este
+> departamento no escribe en `main`, lo que la habilidad manda anotar en la bitácora va en la incidencia semanal.
+>
+> **Medido el 27-dic-2026**: la rutina está encendida y se dispara cada miércoles, pero lleva diez semanas
+> terminando en NO PUDE en el paso 0 del § 3.0, porque `main` tiene `enforcement_level: non_admins`. El único
+> informe publicado es el del 30-sep-2026 (incidencia #234). Destrabarla es decisión del dueño.
+
 
 > **Decisión del dueño (27-sep-2026).** Hace falta un departamento cuya única función sea la innovación:
 > - mirar qué funciones de Claude se pueden integrar para mejorar **cualquier** proceso del proyecto;

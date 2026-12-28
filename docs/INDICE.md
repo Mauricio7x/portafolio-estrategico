@@ -109,6 +109,7 @@ con `node tests/estado.js`, y las coordenadas las da `node tests/mapa.js <térmi
 | `docs/COMPLEMENTO_ANALISTA_LICITACIONES.md` | referencia | — | `CLAUDE.md` · `README.md` · `lib` | Complemento crítico al Manual del Analista de Licitaciones |
 | `docs/datos.md` | referencia | — | `README.md` · `lib` · `public` · `tests` | Inventario de fuentes de datos y auditorías de la Fase 0 |
 | `docs/GUIA_ANALISTA_LICITACIONES.md` | referencia | — | `CLAUDE.md` · `README.md` · `lib` · `tests` | Manual del Analista de Licitaciones |
+| `docs/INVESTIGACION.md` | referencia | — | `.claude` · `tests` | Investigar, medir y calibrar lo que Detekta ofrece |
 | `docs/marca.md` | referencia | — | `README.md` · `public` · `tests` | Marca · Detekta (Fase 7 del plan maestro v4 · ago 2026) |
 | `docs/MEMORIA.md` | referencia | — | `.claude` · `CLAUDE.md` · `README.md` · `lib` · `public` · `tests` | MEMORIA.md · la crónica completa de decisiones de Detekta |
 | `docs/PROMPT_INICIAL.md` | referencia | — | `CLAUDE.md` · `README.md` · `tests` | PROMPT INICIAL DE DETEKTA · protocolo vivo |

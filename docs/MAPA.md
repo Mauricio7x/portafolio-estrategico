@@ -2,7 +2,7 @@
      Es una FOTO para leer en GitHub; la fuente de verdad es ejecutar la herramienta. -->
 
 ```
-== MAPA DE DETEKTA · generado del árbol el 2026-12-27 ==
+== MAPA DE DETEKTA · generado del árbol el 2026-12-28 ==
 (no editar a mano: sale de `node tests/mapa.js --escribir`. Para ir a un sitio concreto,
  `node tests/mapa.js <término>` da la ruta, la línea y el sed exacto — más barato que leer esto)
 
@@ -22,7 +22,7 @@
   pliego.js                   Router del dominio PLIEGO (Fase 0 · consolidación a 6 funciones)
   procesos.js                 Router del dominio PROCESOS (Fase 0 · consolidación a 6 funciones)
 
-· lib/ — 122 módulos:
+· lib/ — 124 módulos:
   accesibilidad.js            Accesibilidad operativa de la zona de la obra
   adendas.js                  Vigía de adendas · lo que el DATASET dice que cambió (Fase 5)
   almacen.js                  Esquema de claves Redis + compresión de chunks
@@ -49,6 +49,7 @@
   competencia_detalle.js      Los procesos que SOSTIENEN el badge de competencia
   competencia_por_tamano.js   ¿Cuántas ofertas llegan a los procesos de este tamaño en esta entidad?
   config_rup.js               Validación del RUP que sube el dueño (archivo JSON)
+  conjuntos_por_anio.js       En qué conjunto de datos abiertos quedó cada año
   consorcio.js                Consorcio a la medida (Fase 10 · Detekta v4)
   contexto_vercel.js          El contexto de la petición de Vercel, o null (9-nov-2026)
   contratos_en_ejecucion.js   Los contratos que un perfil tiene en obra, también los de sus consorcios
@@ -133,6 +134,7 @@
   rup.js                      Validación RUP por perfil → rup_valido(licitacion, perfil)
   rup_pdf.js                  Extraer un perfil de RUP del TEXTO de un certificado en PDF
   rutina.js                   despertar una rutina de Claude Code por HTTP (26-sep-2026)
+  salario_minimo.js           El salario mínimo de cada año, con su decreto, y cuál le toca a cada proceso
   secop1.js                   Los procesos de obra que SECOP I tiene convocados (5-nov-2026)
   seguimiento.js              MIS PROCESOS: guardar, seguir y estudiar a la competencia (ago 2026)
   semantica.js                Clasificación semántica del objeto contractual
@@ -249,19 +251,19 @@
   xlsx.js                     Escritor .xlsx (OOXML) propio, sin dependencias
   xlsx_lectura.js             Lector .xlsx / .csv propio, sin dependencias
 
-· MEMORIA · docs/MEMORIA.md — 492 secciones (60 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
-  L 22515  Sin pliego por nombre, se lee por contenido: el título de la primera página decide (12-nov-…  (superada)
-  L 22526  Leer los documentos de Mis procesos sin la pestaña abierta, con la MISMA lectura de la pest…
-  L 22539  Sus ofertas anteriores en esa entidad, en Precios junto al grupo (12-nov-2026)
-  L 22549  El IVA de la utilidad en el Formulario lleno lo confirma el usuario; la lectura sin pestaña…
-  L 22559  Los informes de sus ofertas perdidas se leen primero, la revisión mira el Formulario lleno …
-  L 22568  El fin del traslado del informe, calculado, en el calendario de Mis procesos; y el pliego l…
-  L 22577  Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrot…
-  L 22598  El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invi…
-  L 22630  El número de invitados en Precios, el índice de archivos entero y tres arreglos de la audit…
-  L 22662  Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026)
+· MEMORIA · docs/MEMORIA.md — 495 secciones (63 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
+  L 22553  El IVA de la utilidad en el Formulario lleno lo confirma el usuario; la lectura sin pestaña…
+  L 22563  Los informes de sus ofertas perdidas se leen primero, la revisión mira el Formulario lleno …  (superada)
+  L 22574  El fin del traslado del informe, calculado, en el calendario de Mis procesos; y el pliego l…
+  L 22583  Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrot…
+  L 22604  El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invi…
+  L 22636  El número de invitados en Precios, el índice de archivos entero y tres arreglos de la audit…
+  L 22668  Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026)
+  L 22682  El salario mínimo tiene año: una sola tabla y, a cada proceso, el que le toca (27-dic-2026)
+  L 22697  SECOP II reparte los archivos por año en varios conjuntos, y la aplicación solo miraba el ú…
+  L 22716  Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-20…
 
-· DOCUMENTOS docs/ — 79 (y 3 en docs/archivo/, superados: `--archivo` los lista):
+· DOCUMENTOS docs/ — 80 (y 3 en docs/archivo/, superados: `--archivo` los lista):
   ACCESIBILIDAD.md                        Accesibilidad de la zona · metodología (ago 2026)
   ADJUDICACION_FASE0_2026-10-25.md        Probabilidad de adjudicación · Fase 0: qué datos abiertos hay para saber quién gana 
   ADJUDICACION_NIVEL3_DISENO_2026-10-26.md  Probabilidad de adjudicación · Nivel 3: capturar quién quedó hábil para poder calcul
@@ -298,6 +300,7 @@
   INVESTIGACION_LICITANTE.md              Investigación · Qué mira primero quien licita obra, y las cinco cosas falsas que la 
   INVESTIGACION_MERCADO_LICITADOR.md      Investigación de mercado · Qué necesita de verdad quien licita obra en Colombia, y l
   INVESTIGACION_PLATAFORMAS_LICITACIONES.md  Investigación · Las cinco mejores plataformas de licitación pública del mundo
+  INVESTIGACION.md                        Investigar, medir y calibrar lo que Detekta ofrece
   LEGAL_COLOMBIA.md                       Anexo A · Frente jurídico y regulatorio (Colombia)
   marca.md                                Marca · Detekta (Fase 7 del plan maestro v4 · ago 2026)
   metodologia.md                          Metodología de cálculo del costo real (Fase 1 · Detekta v3)

@@ -701,7 +701,7 @@
       ? `<div class="exp-docs">${deEntidad.map((f) => htmlFilaDoc(f, ++folio)).join("")}</div>
         <p class="exp-seccion-nota">Si la entidad subió algo nuevo, o un documento escaneado quedó sin leer: <button type="button" class="exp-doc-enlace" data-seg-docs-leer="${esc(p.id)}" data-seg-docs-leer-refrescar="1">Volver a buscar los documentos</button></p>`
       : `<div class="exp-vacio"><p class="exp-vacio-titulo">Todavía no se han encontrado los documentos de la entidad</p>
-          <p class="exp-vacio-texto">La aplicación los busca en SECOP II y los lee sola. Si el proceso es anterior a 2025 o la entidad no los publicó ahí, cargue el pliego usted mismo y todo lo demás funciona igual.</p>
+          <p class="exp-vacio-texto">La aplicación los busca en SECOP II y los lee sola. Si la entidad no los publicó ahí, cargue el pliego usted mismo y todo lo demás funciona igual.</p>
           <button type="button" class="exp-boton exp-boton-suave" data-seg-docs-leer="${esc(p.id)}">Buscar los documentos ahora</button></div>`;
     const docsSuyos = suyos.length
       ? `<div class="exp-docs">${suyos.map((d) => htmlFilaDocSuyo(d, ++folio, { estadosDoc, hoy, cierre: pr.fecha_cierre })).join("")}</div>`

@@ -5,6 +5,14 @@
 
 ---
 
+> **Al 28-dic-2026 ya se mide, y se repite con una orden** (`docs/INVESTIGACION.md`). Lo que la sección 3
+> dejaba «ejecutable hoy» se corrió con datos abiertos, aprendiendo como la aplicación (dos años, todos los
+> contratos) y probando en las obras que cerraron de enero a octubre de 2026. De cada 100 ofertas ganaron 13,2 y
+> el cálculo anunciaba 16,4; en licitación, 4,6 y 15,2. Una o dos ofertas se anuncian en 67,6 de cada 100 obras
+> y pasó en 58,1. La baja de referencia se aleja 0,78 puntos en el caso típico y 3,90 en promedio. La opción de
+> ganar no se corrige subiéndola para todos: empeora (bitácora `s22`); lo que sirvió es una regresión por
+> modalidad (`s19`), que espera la decisión del dueño. Lo que sigue abajo es el texto del 24-ago-2026.
+
 ## 1. EL HECHO INCÓMODO, DICHO PRIMERO
 
 **Detekta vende una probabilidad que hoy no se puede comprobar.** No es una sospecha de esta

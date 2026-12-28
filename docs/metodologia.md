@@ -43,9 +43,11 @@ Parámetros de arranque (`lib/parametros.js` → `DEFAULTS`; todos editables):
 
 | Parámetro | Valor | Norma / origen | Estado |
 |---|---|---|---|
-| Vigencia | 2026-07-15 | Ley 2101/2021 art. 2 (42 h desde esa fecha) | verificado |
-| Salario mínimo mensual | $1.750.905 | Decreto 1469/2025, **vigente**: el Consejo de Estado (Sección Segunda), en auto del 9-jul-2026, revocó la suspensión provisional del 12-feb-2026, negó la medida cautelar y dejó sin efecto el Decreto 159 de 2026 (transitorio, mismo valor); la nulidad de fondo sigue en trámite (auto conocido por prensa del 17-jul-2026; no leído desde aquí, radicado sin anotar) | verificado |
-| Auxilio de transporte | $249.095 (aplica si salario ≤ 2 SMMLV) | Decreto 1470 de 2025 art. 1 (texto leído) | verificado |
+| Vigencia | 2026-07-15; desde el 1-ene-2027, 2027-01-01 | Ley 2101/2021 art. 2 (42 h desde esa fecha); cada 1 de enero, la del salario mínimo nuevo | verificado |
+| Salario mínimo mensual desde el 1-ene-2027 | $1.927.746 | Decreto 1985 de 2026 (23-dic-2026), arts. 1 y 2 (texto leído) | verificado |
+| Auxilio de transporte desde el 1-ene-2027 | $294.254 (aplica si salario ≤ 2 SMMLV) | Decreto 1986 de 2026 (23-dic-2026), art. 1 (texto leído) | verificado |
+| Salario mínimo mensual de 2026 | $1.750.905 | Decreto 1469/2025, **vigente** hasta el 31-dic-2026: el Consejo de Estado (Sección Segunda), en auto del 9-jul-2026, revocó la suspensión provisional del 12-feb-2026, negó la medida cautelar y dejó sin efecto el Decreto 159 de 2026 (transitorio, mismo valor); la nulidad de fondo sigue en trámite (auto conocido por prensa del 17-jul-2026; no leído desde aquí, radicado sin anotar) | verificado |
+| Auxilio de transporte de 2026 | $249.095 (aplica si salario ≤ 2 SMMLV) | Decreto 1470 de 2025 art. 1 (texto leído) | verificado |
 | Horas pagadas al mes (`divisorAPU`) | 210 | IDU BPR: hora = jornal ÷ (h/sem ÷ 6), jornal = mes ÷ 30 → 30 × 7 h; INVIAS APU 2026-1: 42 h → 7 h/día (§7) | verificado |
 | Jornada legal al mes | 210 h | Ley 2101/2021 | verificado |
 | Horas por semana vigente | 42 | Ley 2101/2021 | verificado |

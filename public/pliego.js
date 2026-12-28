@@ -1101,11 +1101,14 @@
     if (motivos.length) html += `<p class="mt-3 text-xs font-medium uppercase tracking-wide text-gray-500">Por qué</p><ul class="mt-1 space-y-1">${motivos.map(item).join("")}</ul>`;
     if (lecturas.length || r.capacidad_disponible_cop != null) {
       html += `<p class="mt-3 text-xs font-medium uppercase tracking-wide text-gray-500">${esc(MARCA.nombre)} ya midió</p><ul class="mt-1 space-y-0.5 text-xs">`;
+      const notasDelAnio = new Set(); // una sola línea del pliego puede dar dos lecturas: la nota del salario mínimo se dice una vez
       for (const l of lecturas) {
+        const nota = l.nota_del_anio && !notasDelAnio.has(l.nota_del_anio) ? l.nota_del_anio : null;
+        if (nota) notasDelAnio.add(nota);
         /* la experiencia muestra el MISMO contrato que juzgó la regla (por su porcentaje), no el valor total inscrito */
         const exp = l.experiencia_sumada && l.experiencia_sumada.mayor_contrato_smmlv != null ? l.experiencia_sumada : null;
         const suyo = exp ? exp.mayor_contrato_smmlv : l.valor_del_perfil;
-        html += `<li>${esc(l.etiqueta)}: pide ${esc(l.tipo === "dinero" ? dinero(l.valor) : cifra(l.valor))}${suyo != null ? ` · ${exp ? "su mayor contrato" : "usted"} ${esc(l.tipo === "dinero" ? dinero(suyo) : cifra(suyo))}` : ""}${l.cumple_segun_la_app ? ` · ${esc(l.cumple_segun_la_app === "revisar" && !/^experiencia/.test(String(l.id || "")) ? "confírmelo en el pliego" : CUMPLE[l.cumple_segun_la_app] || "")}` : ""}${l.pagina != null ? ` <span class="text-gray-400">(pág. ${esc(l.pagina)})</span>` : ""}</li>`;
+        html += `<li>${esc(l.etiqueta)}: pide ${esc(l.tipo === "dinero" ? dinero(l.valor) : cifra(l.valor))}${suyo != null ? ` · ${exp ? "su mayor contrato" : "usted"} ${esc(l.tipo === "dinero" ? dinero(suyo) : cifra(suyo))}` : ""}${l.cumple_segun_la_app ? ` · ${esc(l.cumple_segun_la_app === "revisar" && !/^experiencia/.test(String(l.id || "")) ? "confírmelo en el pliego" : CUMPLE[l.cumple_segun_la_app] || "")}` : ""}${l.pagina != null ? ` <span class="text-gray-400">(pág. ${esc(l.pagina)})</span>` : ""}${nota ? ` <span class="text-amber-700" data-dictamen-anio>${esc(nota)}</span>` : ""}</li>`;
       }
       if (r.capacidad_disponible_cop != null) html += `<li>Capacidad de contratación disponible: ${esc(dinero(r.capacidad_disponible_cop))}${r.capacidad_nota ? ` <span class="text-gray-400">(${esc(r.capacidad_nota)})</span>` : ""}</li>`;
       html += "</ul>";

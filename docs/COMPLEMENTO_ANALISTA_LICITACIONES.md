@@ -465,8 +465,9 @@ necesitan.
 | **Umbral MiPyme** (limitar procesos a MiPymes) | **$511.708.497** | MinCIT / equivalente a US$125.000 🔸 |
 | Mínima cuantía | **10 % de la menor cuantía** de la entidad | Ley 1150 art. 2 |
 
-El SMMLV de $1.750.905 **coincide con el valor ya registrado en `CLAUDE.md`** — queda verificado
-contra fuente externa.
+**Para 2027** (los dos decretos se leyeron el 26-dic-2026): SMMLV **$1.927.746** (+10,10 %; Decreto 1985 de 2026)
+y auxilio de transporte **$294.254** (+18,13 %; Decreto 1986 de 2026), desde el 1-ene-2027. El umbral MiPyme de 2027
+no se ha encontrado publicado. La cifra que usa la aplicación vive en `lib/salario_minimo.js`, con su decreto.
 
 🚩 **Advertencia de monitoreo:** el aumento del 23 % fue fijado por decreto **sin acuerdo en la mesa
 de concertación**, y hay **litigio en curso ante el Consejo de Estado**; existe además un **decreto

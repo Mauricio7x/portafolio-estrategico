@@ -526,10 +526,9 @@
     if (ev) ev.preventDefault();
     if (enviando) return;
     if (!contextoCompletar) return mostrarManual();
-    let valor = Number($("completar-campo").value);
+    const valor = Number($("completar-campo").value);
     if (!(valor > 0)) { mensaje("Escriba el dato: un 0 o un vacío no cuentan.", "error"); return; }
-    // el contrato más grande se acepta en pesos: por encima de 100 000 no puede ser SMMLV
-    if (contextoCompletar.campo === "experiencia_smmlv" && valor > 100000) valor = valor / SMMLV_2026;
+    // el contrato más grande se acepta en pesos o en salarios mínimos: lo convierte el servidor
     const completar = { ...(contextoCompletar.completar || {}), [contextoCompletar.campo]: valor };
     enviando = true; ocupado(true); mensaje(null);
     try {
@@ -541,7 +540,6 @@
       mensaje(esc((e && e.message) || "No se pudo completar. Intente de nuevo."), "error");
     } finally { enviando = false; ocupado(false); }
   }
-  const SMMLV_2026 = 1750905; // solo para aceptar el contrato mayor en pesos en la casilla de salarios mínimos
 
   /* ── OCR: confirmar lo leído antes de crear nada ───────────────────────── */
   function pedirConfirmacionOcr(cuerpo) {
