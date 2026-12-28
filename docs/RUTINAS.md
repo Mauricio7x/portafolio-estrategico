@@ -19,6 +19,13 @@ apagadas: la del primero de mes, desde el 27-sep; la suite de madrugada y el vig
 27-nov, cuando el servidor las apagó —con la que lee evaluaciones— porque el modelo con que corrían pide
 créditos de uso. Encenderlas, o cambiarles el modelo, es decisión del dueño.
 
+**Medido el 28-dic-2026: encender el lector no basta.** Corrido a mano, intentó 8 documentos y SECOP II
+respondió 403 a los 8 («Microsoft-Azure-Application-Gateway»): 0 leídos. El camino que queda es que una
+sesión lea con el Chrome del dueño (`docs/MEMORIA.md` § «Chrome del dueño, el conector de Vercel y el
+lector que SECOP II deja sin documentos (28-dic-2026)»). Para que la tarea viva de las 4:38 también lea, el
+dueño cambia su primera línea de `/evaluaciones` a `/evaluaciones leer` en la página de esa tarea: desde
+otra conversación el servidor no deja cambiarla.
+
 Una rutina es una sesión de Claude Code que arranca sola a una hora fija, corre en la nube y deja su
 resultado en la lista de sesiones. Sirve para el trabajo que se repite y que nadie recuerda: mirar si
 producción sigue viva, correr la suite de madrugada, o acordarse en diciembre de que sale el decreto
