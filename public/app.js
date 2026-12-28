@@ -3185,7 +3185,9 @@
     const pt = l.competencia_entidad && l.competencia_entidad.por_tamano;
     if (pt && typeof pt.frase === "string" && pt.frase) {
       const i = pt.frase.indexOf(" en ");
-      return i > 0 ? `<span><b>${esc(pt.frase.slice(0, i))}</b>${esc(pt.frase.slice(i))}</span>` : `<span>${esc(pt.frase)}</span>`;
+      /* debajo, cuántas veces se cumplió (lib/competencia_por_tamano.fraseComprobada; solo llega con casos suficientes) */
+      const c = typeof pt.comprobado === "string" && pt.comprobado ? `<span class="t-comprobado" data-comprobado>${esc(pt.comprobado)}</span>` : "";
+      return (i > 0 ? `<span><b>${esc(pt.frase.slice(0, i))}</b>${esc(pt.frase.slice(i))}</span>` : `<span>${esc(pt.frase)}</span>`) + c;
     }
     const c = cuantosCompiten(l);
     /* sin cifra, se dice POR QUÉ con las palabras del chip: con el índice sin leer no es «sin datos» (nadie lo
@@ -10015,6 +10017,10 @@
 
   /* SUS OFERTAS EN SECOP II Y CÓMO LE FUE (PLAN_X20, tanda 13, 12-nov-2026): se consulta al pulsar (lib/ofertas_propias, con
      credencial). Cada oferta dice el HECHO publicado: con cuánto, en qué puesto por precio entre cuántas, a quién se adjudicó. */
+  /* por qué una oferta no tiene puesto (lib/ofertas_propias `sin_puesto`): un número que falta se explica */
+  const SIN_PUESTO = Object.freeze({ fuera_de_rango: "sin puesto: vale menos de la mitad del presupuesto o más que él",
+    varios_lotes: "sin puesto: el proceso tiene varios lotes o fases",
+    sin_lectura: "sin puesto: no se pudo saber si el proceso tiene varios lotes" });
   function htmlMisOfertas(r) {
     const frases = Array.isArray(r && r.frases) ? r.frases : [];
     const lista = Array.isArray(r && r.ofertas) ? r.ofertas : [];
@@ -10022,11 +10028,18 @@
       : o.resultado === "otro" ? `Adjudicado a ${esc(o.adjudicatario || "otro proponente")}${o.valor_adjudicado != null ? ` por ${esc(pesos(o.valor_adjudicado))}` : ""}`
         : o.resultado === "sin_adjudicar" ? "Sin adjudicar según SECOP II" : "Resultado sin consultar");
     const quien = (o) => (o.via && o.via.tipo === "consorcio" ? `En ${esc(o.via.nombre || "consorcio")}${o.via.participacion_pct != null ? ` (usted ${esc(String(o.via.participacion_pct).replace(".", ","))} %)` : ""}${o.via.por_nombre ? " · reconocida por el nombre del consorcio" : ""}` : esc(o.proponente || "A su nombre"));
+    /* «puesto 1 de 1» no dice nada: con una sola que se compara se dice que es la única */
+    const puesto = (o) => (o.puesto_por_precio == null || !o.ofertas_en_el_proceso ? ""
+      : o.ofertas_en_el_proceso > 1 ? ` · puesto ${o.puesto_por_precio} por precio de ${o.ofertas_en_el_proceso}`
+        : o.ofertas_con_valor > 1 ? " · la única que se compara por precio" : " · la única oferta con valor publicado");
+    /* «no se ha leído» solo si se buscó y no hay (causa null); sin buscar (undefined) no se afirma nada */
+    const causa = (o) => (o.resultado === "gano" ? "" : o.causa && o.causa.frase ? o.causa.frase
+      : o.resultado === "otro" && o.causa === null ? "El informe de evaluación de este proceso no se ha leído en la aplicación: se lee desde la ventana de la entidad." : "");
     return `${frases.map((t) => `<p class="text-gray-700">${esc(t)}</p>`).join("")}
       ${lista.length ? `<ul class="mt-3 space-y-2">${lista.map((o) => `<li class="rounded-lg border border-gray-200 px-3 py-2" data-mi-oferta="${esc(o.identificador)}">
         <p class="font-medium text-gray-900">${esc(o.entidad || "Entidad sin nombre")} · ${esc(o.referencia || o.id_portafolio)}</p>
-        <p class="text-gray-600">${esc(o.fecha || "sin fecha")} · ${quien(o)} · ${o.valor_cop != null ? esc(pesos(o.valor_cop)) : "valor sin dato"}${o.puesto_por_precio != null && o.ofertas_en_el_proceso ? ` · puesto ${o.puesto_por_precio} por precio de ${o.ofertas_en_el_proceso}` : ""}</p>
-        <p class="text-gray-600">${res(o)}</p>${o.resultado === "otro" || (o.resultado !== "gano" && o.causa && o.causa.frase) ? `<p class="text-gray-600" data-mi-oferta-causa>${o.causa && o.causa.frase ? esc(o.causa.frase) : "El informe de evaluación de este proceso no se ha leído en la aplicación: se lee desde la ventana de la entidad."}</p>` : ""}</li>`).join("")}</ul>` : ""}`;
+        <p class="text-gray-600">${esc(o.fecha || "sin fecha")} · ${quien(o)} · ${o.valor_cop != null ? esc(pesos(o.valor_cop)) : "valor sin dato"}${puesto(o)}${SIN_PUESTO[o.sin_puesto] ? ` · ${SIN_PUESTO[o.sin_puesto]}` : ""}</p>
+        <p class="text-gray-600">${res(o)}</p>${causa(o) ? `<p class="text-gray-600" data-mi-oferta-causa>${esc(causa(o))}</p>` : ""}</li>`).join("")}</ul>` : ""}`;
   }
   async function buscarMisOfertas(refrescar) {
     const caja = $("mis-ofertas"), btn = $("btn-mis-ofertas");

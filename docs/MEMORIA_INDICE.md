@@ -4,7 +4,7 @@
 
 # Índice de docs/MEMORIA.md
 
-Derivado del árbol: 2714829 bytes · 492 secciones · 60 con marcador de superación.
+Derivado del árbol: 2718714 bytes · 493 secciones · 60 con marcador de superación.
 Una sección se lee con `sed -n 'A,Bp' docs/MEMORIA.md` (A-B es la columna «Líneas»). Una sección superada
 remite a la que la sustituye y conserva su cuerpo (la crónica no se reescribe). La fecha sale del título;
 «—» es que el título no la lleva. `node tests/mapa.js <término>` da estas mismas coordenadas por término.
@@ -502,4 +502,5 @@ remite a la que la sustituye y conserva su cuerpo (la crónica no se reescribe).
 | Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrotas de Cali y de la Universidad Pedagógica; y los plazos de sus procesos en la lista de la mañana (13-nov-2026) | 13-nov-2026 | 22577-22597 | 5281 |  |
 | El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invitados y la referencia que envejece donde hay pelea (14-nov-2026) | 14-nov-2026 | 22598-22629 | 10201 |  |
 | El número de invitados en Precios, el índice de archivos entero y tres arreglos de la auditoría (15-nov-2026) | 15-nov-2026 | 22630-22661 | 11427 |  |
-| Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026) | 27-dic-2026 | 22662-22674 | 2840 |  |
+| Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026) | 27-dic-2026 | 22662-22675 | 2841 |  |
+| La más baja, «Sus ofertas» y la línea «Comprobado» (28-dic-2026) | 28-dic-2026 | 22676-22689 | 3884 |  |
