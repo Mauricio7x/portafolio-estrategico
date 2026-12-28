@@ -253,8 +253,7 @@
   xlsx.js                     Escritor .xlsx (OOXML) propio, sin dependencias
   xlsx_lectura.js             Lector .xlsx / .csv propio, sin dependencias
 
-· MEMORIA · docs/MEMORIA.md — 498 secciones (65 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
-  L 22588  Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrot…
+· MEMORIA · docs/MEMORIA.md — 499 secciones (65 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
   L 22609  El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invi…
   L 22641  El número de invitados en Precios, el índice de archivos entero y tres arreglos de la audit…
   L 22673  Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026)
@@ -264,6 +263,7 @@
   L 22736  Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-20…
   L 22761  Chrome del dueño, el conector de Vercel y el lector que SECOP II deja sin documentos (28-di…
   L 22773  En licitación, dos precios según cuántas ofertas lleguen, y no uno (28-dic-2026)
+  L 22804  En licitación de obra, la opción de ganar en dos casos y no en un porcentaje (28-dic-2026)
 
 · DOCUMENTOS docs/ — 80 (y 3 en docs/archivo/, superados: `--archivo` los lista):
   ACCESIBILIDAD.md                        Accesibilidad de la zona · metodología (ago 2026)

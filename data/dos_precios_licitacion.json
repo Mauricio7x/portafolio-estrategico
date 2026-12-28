@@ -10,6 +10,7 @@
  "adjudicadas": 618,
  "una_o_dos": {
   "procesos": 145,
+  "con_una": 85,
   "con_precio": 142,
   "adjudicado_pct": {
    "p25": 99.73,
@@ -21,6 +22,11 @@
   "procesos": 473,
   "con_centro": 462,
   "entidades": 218,
+  "ofertas": {
+   "p25": 9,
+   "p50": 19,
+   "p75": 40
+  },
   "centro_pct": {
    "p25": 93.66,
    "p50": 94.1,
@@ -60,6 +66,14 @@
    "error_tipico": 0.03,
    "error_medio": 0.6,
    "nueve_de_diez": 1.49
+  },
+  "llegan": {
+   "procesos": 945,
+   "pocas_dijo": 28.97,
+   "pocas_paso": 25.9,
+   "en_el_rango": 51.4,
+   "una_de_cada_dijo": 16.86,
+   "una_de_cada_paso": 18
   }
  }
 }

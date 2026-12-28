@@ -11945,9 +11945,14 @@
         ? "No se pudo consultar la baja esta vez: no se modula por precio"
         : "Sin baja histórica: no se modula por precio";
     const hayP = r.p_ganar != null && Number.isFinite(Number(r.p_ganar));
+    /* EN LICITACIÓN DE OBRA, DOS CASOS Y NO UN PORCENTAJE (28-dic-2026, texto aprobado por el dueño; lib/dos_precios_licitacion):
+       los hechos son del país y no salen de esta entidad, así que la marca de supuesto no va aquí */
+    const og = c.opcion_de_ganar && Array.isArray(c.opcion_de_ganar.casos) && c.opcion_de_ganar.casos.length ? c.opcion_de_ganar : null;
     t.push(tarjetaRent("Probabilidad de ganar",
-      hayP ? `${pctRent(r.p_ganar * 100)}${sup ? marcaSupuesto : ""}` : "—",
-      sup && hayP ? `${sup}. ${modulacion}.` : modulacion));
+      og ? og.casos.map((x) => `<span class="mt-1 block text-sm font-normal">${esc(x)}</span>`).join(" ") : hayP ? `${pctRent(r.p_ganar * 100)}${sup ? marcaSupuesto : ""}` : "—",
+      /* el porcentaje de antes se dice AQUÍ, al lado del texto que lo reemplaza, y no en «Lo que deja por intento», que queda a la
+         vista mientras esta tarjeta está plegada */
+      og ? `${og.nota}${hayP ? ` «Lo que deja por intento» todavía usa la cuenta de antes: ${pctRent(r.p_ganar * 100)}${sup ? ", un supuesto" : ""}.` : ""}` : sup && hayP ? `${sup}. ${modulacion}.` : modulacion));
     /* lo que deja por intento es esa probabilidad por la utilidad: sin base
        lleva la misma marca y no se pinta en VERDE (en precios el falso caro es
        el POSITIVO: un verde sobre un supuesto se lee como «vale la pena»); el
@@ -11966,8 +11971,10 @@
       : r.costo_preparacion == null ? "la póliza de seriedad, que sin presupuesto no se calcula"
       : `${copRent(r.costo_preparacion)} de preparar la oferta`;
     t.push(tarjetaRent(window.Glosario.traducir("veg"), `${copRent(r.veg)}${sup && hayVeg ? marcaSupuesto : ""}`,
-      `${sup && hayVeg ? "Con la probabilidad supuesta: " : ""}P(ganar) × utilidad − ${costoPrep}`,
-      r.veg != null && r.veg <= 0 ? "mal" : sup ? null : "bien"));
+      /* en licitación de obra esta cifra SIGUE saliendo del porcentaje de antes: se dice, y dónde está. Y sin
+         verde: con tres ofertas o más le toca bastante menos que eso, y un verde se lee como «vale la pena» */
+      `${og && hayVeg ? "Todavía con la cuenta de antes, que no separa si llegan pocas o muchas ofertas (vea «Probabilidad de ganar» en las 9 cifras). " : ""}${sup && hayVeg ? "Con la probabilidad supuesta: " : ""}P(ganar) × utilidad − ${costoPrep}`,
+      r.veg != null && r.veg <= 0 ? "mal" : sup || og ? null : "bien"));
     t.push(tarjetaRent("Utilidad esperada", copRent(r.utilidad_esperada), "Antes de impuesto de renta",
       // `null <= 0` es true: sin la guarda, un «—» (sin dato) se pintaba en rojo
       r.utilidad_esperada != null && r.utilidad_esperada <= 0 ? "mal" : null));

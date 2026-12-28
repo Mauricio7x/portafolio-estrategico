@@ -16,7 +16,7 @@ es el porqué.
 | bajar los datos abiertos, con su recibo | `node tools/investigacion/datos.js <carpeta> historico dias publicados evaluados` · `ofertas` solo para la referencia de precio | un minuto · entre 14 y 27 más |
 | medir todo y comparar con la última vez | `node tools/investigacion/medir.js <carpeta> --guardar` | 40 s |
 | probar una idea con el código real y el pasado | `bancada.js` (parte por fecha y construye los índices de la aplicación) y `metricas.js` (intervalos y decisión) | un minuto |
-| renovar los dos precios que Precios muestra en las licitaciones que SECOP II publica como «Obra Publica» (cada tres meses; `revision.js` avisa) | `node tools/investigacion/dos_precios.js <carpeta>` · con `--data` los escribe, y se niega si le faltan datos | 7 s, con `ofertas` y `historico` ya bajados (cerca de media hora) |
+| renovar los dos precios y la opción de ganar en dos casos que Precios muestra en las licitaciones que SECOP II publica como «Obra Publica» (cada tres meses; `revision.js` avisa) | `node tools/investigacion/dos_precios.js <carpeta>` · con `--data` los escribe, y se niega si le faltan datos | 7 s, con `ofertas` y `historico` ya bajados (cerca de media hora) |
 | saber si las pruebas notarían que una regla se daña | `node tools/investigacion/mutar.js lib/<archivo>.js` · `--cambio` para lo que se acaba de tocar, pedazo por pedazo | minutos |
 | correr cada bloque de la suite suelto, o con el reloj adelantado | `node tools/investigacion/bloques.js --dias 10` | 4 minutos |
 | saber si algún botón de la aplicación no responde, o verla con datos inventados | `node tools/investigacion/pantallas.js` · `--fotos <carpeta>` · `--abrir 5000` | unos 6 minutos · con `--solo "Mis procesos"`, dos |

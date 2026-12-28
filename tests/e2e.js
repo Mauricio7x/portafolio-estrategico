@@ -22405,6 +22405,15 @@ async function main() {
       const dicho = (L) => DOS.enTexto(hecha, L), sinTipo = (L) => (/\nDe (\d+) de las que cerraron en 2026 no se sabe el tipo de trabajo/.exec(dicho(L)) || [])[1] || null, conTipoP = LP.map((x) => ({ ...x, tipo: "obra" }));
       assert.ok(/que cerró en 2026 y ya se adjudicó/.test(hecha.prueba.como) && dicho(LP).includes("tres o más: 120 de las 240 que cerraron y ya se adjudicaron, "), `de las que cerraron y siguen sin adjudicar no se sabe nada, y así se dice → «${hecha.prueba.como}» · «${dicho(LP)}»`);
       assert.deepStrictEqual([sinTipo(LP), sinTipo(conTipoP), sinTipo([...conTipoP, uno(9300, 5, "2026-05-01", 90), uno(9301, 5, "2025-06-01", 90), uno(9302, 5, "2026-05-01", 90, { m: "abreviada" })])], ["480", null, "1"], "sin el tipo de trabajo lo dice, con cuántas: solo licitaciones, y solo las del año de la prueba");
+      /* la opción de ganar en dos casos: cuántas ofertas llegan, con todas las adjudicadas, y su prueba contra la tabla que estaba puesta */
+      assert.deepStrictEqual(DOS.tablaAl(LP, diaP("2026-03-31")).tres_o_mas.ofertas, { p25: 5, p50: 5.5, p75: 6 }, "los cuartiles de cuántas llegan cuando llegan tres o más");
+      { const M2 = [uno(9400, 40, "2026-02-01", 94, { centro: null }), uno(9401, 2, "2026-02-01", 99)], q = DOS.tablaAl([...LP, ...M2, ...M2.map((x) => ({ ...x, id: `${x.id}b`, n: x.n + 20 }))], diaP("2026-03-31")); assert.ok(q.tres_o_mas.procesos === 123 && q.una_o_dos.procesos === 121 && q.una_o_dos.con_una === 120, `cuántas llegaron se cuenta en todas, publiquen o no sus ofertas, y aparte a cuántas una sola → ${JSON.stringify(q)}`);
+        const muchasN = Array.from({ length: 200 }, (_, k) => uno(9500 + k, 40, "2026-02-01", 94, { centro: null })); assert.strictEqual(DOS.tablaAl([...LP, ...muchasN], diaP("2026-03-31")).tres_o_mas.ofertas.p50, 40, "también en las que no publicaron sus ofertas");
+        const I = DOS.contraLaPuesta([...LP, uno(9900, 5, "2026-05-12", 99, { tipo: "interventoria" })], diaP("2026-04-01"), diaP("2026-07-01")).find((f) => f.id === "proc9900"); assert.strictEqual(I.casos, null, "a la interventoría la pantalla no le da los dos casos, y no cuenta como probada"); }
+      const ll = (n, x = {}) => ({ n, pocas: n <= 2, casos: { de_cada_100_pocas: 30, desde: 5, hasta: 10, una_de_cada: 8, ...x } });
+      assert.deepStrictEqual(DOS.loQueLlego([ll(1), ll(5), ll(10), ll(11, { una_de_cada: 12 }), ll(4), { n: 7, pocas: false, casos: null }]), { procesos: 5, pocas_dijo: 30, pocas_paso: 20, en_el_rango: 50, una_de_cada_dijo: 9, una_de_cada_paso: 7.5 }, "lo que dijo y lo que pasó, con los dos bordes del rango adentro y sin las que la pantalla no cubre");
+      assert.ok(DOS.loQueLlego([]) === null && hecha.prueba.llegan.procesos === 240 && /cuántas llegan, en 240: una o dos, dijo 50,0 de cada 100 y pasó 50,0/.test(dicho(LP)), `la prueba de ese texto va en el archivo y se imprime → ${JSON.stringify(hecha.prueba.llegan)}`);
+      { const { ofertas, ...sinO } = hecha.tres_o_mas; assert.ok(ofertas && /no dice cuántas ofertas llegan/.test(no({ ...hecha, tres_o_mas: sinO })), "sin cuántas llegan no se escribe: la opción de ganar volvería al porcentaje de antes"); }
       const frena = (k) => DOS.porQueNo(hecha, LP.map((x, i) => ({ ...x, tipo: i < k ? null : "obra" })), { hoy: hoyP });
       assert.ok(/no se sabe el tipo de trabajo de muchas.*historico/.test(frena(LP.length) || "") && frena(1) === null, `y si faltan muchas no se escribe la tabla; por una suelta, sí → «${frena(LP.length)}» · «${frena(1)}»`);
       assert.ok(/pocos casos/.test(no({ ...hecha, una_o_dos: { ...hecha.una_o_dos, con_precio: 99 } })) && /hace \d+ días/.test(no(hecha, { hoy: "2026-06-20" })) && /la que hay llega/.test(no(hecha, { hay: { adjudicadas_hasta: "2026-05-11" } })) && /solo 0 traen las ofertas/.test(no(hecha, {}, LP.map((x) => (x.sale > diaP("2026-03-01") ? { ...x, centro: null } : x)))), "con pocos casos, vieja, más atrasada que la que hay o sin las ofertas de lo último que cerró, no se publica");
@@ -63910,7 +63919,7 @@ async function main() {
     const archivoDP = path.join(__dirname, "..", "data", "dos_precios_licitacion.json");
     const TABLA = fs.existsSync(archivoDP) ? JSON.parse(fs.readFileSync(archivoDP, "utf8")) : null;
     const IBd = require("../lib/indice_baja.js"), GANd = require("../public/ganancia.js"), { cop: copDP } = require("../lib/apu/piso_techo.js");
-    const hoyDP = { pisoTecho: require("../lib/apu/piso_techo.js").pisoTecho, gananciaDeProceso: require("../lib/ganancia.js").gananciaDeProceso, ajusteCompetitivo: require("../lib/apu/rentabilidad.js").ajusteCompetitivo };
+    const hoyDP = { pisoTecho: require("../lib/apu/piso_techo.js").pisoTecho, gananciaDeProceso: require("../lib/ganancia.js").gananciaDeProceso, ajusteCompetitivo: require("../lib/apu/rentabilidad.js").ajusteCompetitivo, dosCasos: require("../lib/dos_precios_licitacion.js").dosCasos };
 
     /* las entradas: administración 10, imprevistos 5, utilidad 5; de cada acta salen 5 % de contribución y 2 % de
        deducciones. A mano: mínimo = costo × 1,20 ÷ 0,93; el IVA de la utilidad es 0,19 × 0,05 ÷ 1,20 de su precio */
@@ -63941,7 +63950,7 @@ async function main() {
       try {
         for (const r of modsR) delete require.cache[r];
         require.cache[tablaR] = { id: tablaR, filename: tablaR, loaded: true, exports: t };
-        return await f({ pisoTecho: require(modsR[1]).pisoTecho, gananciaDeProceso: require(modsR[2]).gananciaDeProceso, ajusteCompetitivo: require(modsR[3]).ajusteCompetitivo, dosPrecios: require(modsR[0]).dosPrecios, otros: modsR.slice(4).map((r) => require(r)) });
+        return await f({ pisoTecho: require(modsR[1]).pisoTecho, gananciaDeProceso: require(modsR[2]).gananciaDeProceso, ajusteCompetitivo: require(modsR[3]).ajusteCompetitivo, dosPrecios: require(modsR[0]).dosPrecios, dosCasos: require(modsR[0]).dosCasos, otros: modsR.slice(4).map((r) => require(r)) });
       } finally { for (const [r, m] of antes) { if (m) require.cache[r] = m; else delete require.cache[r]; } }
     };
     const tablaCon = (ruta, v, de = TABLA) => { const t = JSON.parse(JSON.stringify(de)), p = ruta.split("."), u = p.pop(), o = p.reduce((x, k) => x[k], t); if (v === undefined) delete o[u]; else o[u] = v; return t; };
@@ -64080,6 +64089,21 @@ async function main() {
         if (!adorno(h)) okDP(x === null, `(1) tabla con \`${h}\` ${como}: no se usa → ${cortaDP(x)}`);
         else okDP(x && igualDP(precios(x), precios(d)) && FRASES_CUANTAS.includes(x.cuantas) && FRASES_PRUEBA.includes(x.prueba), `(1) tabla con \`${h}\` ${como}: hay precios, y ninguna frase inventa → «${x && x.cuantas}» · «${x && x.prueba}»`);
       }
+      /* LA OPCIÓN DE GANAR, EN DOS CASOS: el texto que aprobó el dueño, palabra por palabra, y cada cifra de la tabla */
+      const conOf = (o, de = MANO) => tablaCon("tres_o_mas.ofertas", o, tablaCon("una_o_dos.con_una", 70, de)), OF = { p25: 9, p50: 19, p75: 40 }, casos = (t, x = {}) => DP.dosCasos({ modalidad: LIC, tipo_trabajo: "obra", ...x }, { tabla: t });
+      const A77 = conOf(OF, tablaCon("tres_o_mas.procesos", 385, con("una_o_dos.procesos", 115))), cA = casos(A77);
+      okDP(cA && cA.frase === "En 77 de cada 100 llegan tres o más ofertas: suelen ser entre 9 y 40, y le toca más o menos 1 de cada 20. En 23 de cada 100 llegan una o dos, contando la suya: compite con una más o con ninguna." && cA.casos.length === 2 && cA.casos.join(" ") === cA.frase, `(1) el texto aprobado → «${cA && cA.frase}»`);
+      okDP(cA && cA.nota === "Contado en todo el país, no en esta entidad: las 500 licitaciones de obra adjudicadas entre el 1 de abril y el 30 de septiembre de 2026, con precio publicado o sin él. Entre 9 y 40 es la mitad del medio: a las demás llegaron menos o más. Si su oferta se suma a las que ya iban a llegar, una o dos serían 14 de cada 100 y no 23. No cambia con su precio.", `(1) y de dónde sale → «${cA && cA.nota}»`);
+      const cB = casos(conOf({ p25: 6.4, p50: 13, p75: 24.6 }));
+      okDP(cB && cB.casos[0] === "En 76 de cada 100 llegan tres o más ofertas: suelen ser entre 6 y 25, y le toca más o menos 1 de cada 15." && /^En 24 de cada 100 /.test(cB.casos[1]), `(1) con otra tabla cambia cada cifra → «${cB && cB.frase}»`);
+      okDP(igualDP([8, 9.5, 12, 17.5, 22, 23].map((p50) => casos(conOf({ p25: 4, p50, p75: 41 })).una_de_cada), [8, 10, 10, 20, 20, 25]), "(1) «más o menos 1 de cada» es la del medio, a la cinco más cercana desde diez");
+      for (const [como, o] of [["que falta", undefined], ["en null", null], ["en texto", { p25: "9", p50: "19", p75: "40" }], ["sin la del medio", { p25: 9, p75: 40 }], ["en cero", { p25: 0, p50: 0, p75: 0 }], ["con dos ofertas donde van tres o más", { ...OF, p25: 2 }], ["que no es un número", { ...OF, p50: NaN }], ["al revés por abajo", { ...OF, p25: 20 }], ["al revés por arriba", { ...OF, p75: 18 }], ["con 201 ofertas", { ...OF, p75: 201 }], ["con los dos extremos iguales", { p25: 9, p50: 9, p75: 9 }]])
+        okDP(casos(conOf(o)) === null && igualDP(precios(leer(conOf(o))), precios(d)), `(1) con «cuántas llegan» ${como}: sin los dos casos, y los dos precios siguen → ${cortaDP(casos(conOf(o)))}`);
+      for (const [como, v] of [["que falta", undefined], ["en null", null], ["en texto", "70"], ["mayor que las de una o dos", 121]]) okDP(casos(tablaCon("una_o_dos.con_una", v, conOf(OF))) === null, `(1) con las que recibieron una sola ${como}, tampoco: el caso fácil saldría exagerado`);
+      okDP(!/se suma a las que/.test(casos(tablaCon("una_o_dos.con_una", 120, conOf(OF))).nota), "(1) y si a todas esas les llegó una sola, no hay nada que aclarar");
+      for (const [cual, x] of [["una menor cuantía", { modalidad: MEN }], ["una licitación a secas", { modalidad: A_SECAS }], ["sin modalidad", { modalidad: null }], ["una interventoría", { tipo_trabajo: "interventoria" }]]) okDP(casos(A77, x) === null, `(1) ${cual} sigue con su porcentaje → ${cortaDP(casos(A77, x))}`);
+      okDP(casos(conOf(OF, con("formato", 2))) === null && casos(null) === null, "(1) sin tabla legible tampoco hay dos casos");
+
       const ROTAS = { "de otro formato": con("formato", 2), "de otra modalidad": con("modalidad", "menor_cuantia"), "con el centro en texto": con("tres_o_mas.centro_pct.p50", "94.2"), "con el centro en 0": con("tres_o_mas.centro_pct.p50", 0), "con el centro sobre 100": con("tres_o_mas.centro_pct.p50", 101),
         "con lo adjudicado sobre 100": con("una_o_dos.adjudicado_pct.p50", 100.01), "con conteos que no suman": con("una_o_dos.procesos", 121), "con la mitad de abajo al revés": con("tres_o_mas.centro_pct.p25", 94.3), "con la mitad de arriba al revés": con("tres_o_mas.centro_pct.p75", 94.1),
         "con el centro por encima de lo de una o dos ofertas": tablaCon("una_o_dos.adjudicado_pct.p50", 99.5, con("tres_o_mas.centro_pct", { p25: 99.2, p50: 99.6, p75: 99.9 })), "con el centro en la mitad del presupuesto": con("tres_o_mas.centro_pct", { p25: 40, p50: 45, p75: 50 }), "con un 54,2 donde iba un 94,2": con("tres_o_mas.centro_pct", { p25: 53.5, p50: 54.2, p75: 95.1 }), "con el centro al 69,9 %, que quien la hace no cuenta": con("tres_o_mas.centro_pct", { p25: 69.9, p50: 69.9, p75: 69.9 }), "con la mitad de abajo al 69,9 %": con("tres_o_mas.centro_pct.p25", 69.9), "con 99 procesos de tres o más": con("tres_o_mas.con_centro", 99), "con 99 de una o dos": con("una_o_dos.con_precio", 99), "con medio proceso": con("tres_o_mas.con_centro", 300.5),
@@ -64110,6 +64134,9 @@ async function main() {
       okDP(DP.legible(anota(TABLA, "")) !== null && mira.size >= 18 && mira.has("generado"), `(1 bis) los campos que comprueba → ${[...mira].join(", ")}`);
       for (const h of mira) for (const [como, v] of [["que falta", undefined], ["en null", null], ["en texto", "texto"], ["en cero", 0], ["negativo", -5], ["que no es un número", NaN]]) okDP(DP.legible(tablaCon(h, v)) === null, `(1 bis) la tabla de verdad con \`${h}\` ${como}: no se usa`);
       okDP(Number.isSafeInteger(p.de) && TABLA.tres_a_cinco && TABLA.tres_a_cinco.con_precio > 0 && TABLA.tres_a_cinco.adjudicado_pct.p50 > 0, `(1 bis) trae cuántas cerraron en el año de la prueba y lo de tres a cinco ofertas → ${cortaDP([p.de, TABLA.tres_a_cinco])}`);
+      { const c = DP.dosCasos({ modalidad: LIC, tipo_trabajo: "obra" }), o = TABLA.tres_o_mas.ofertas, q = TABLA.prueba.llegan || {};
+        okDP(c && c.desde === Math.round(o.p25) && c.hasta === Math.round(o.p75) && c.de_cada_100_pocas === d.de_cada_100_pocas && !suciedad([c]).length, `(1 bis) la aplicación dice la opción de ganar en dos casos, con el mismo «de cada 100» que los dos precios → ${cortaDP(c)}`);
+        okDP(q.procesos >= 0.9 * (p.de + TABLA.prueba.una_o_dos.de) && [q.pocas_dijo, q.pocas_paso, q.en_el_rango, q.una_de_cada_dijo, q.una_de_cada_paso].every((x) => x > 0) && q.en_el_rango >= 30 && q.en_el_rango <= 70, `(1 bis) y la tabla trae la prueba de ese texto → ${cortaDP(q)}`); }
       // la prueba no puede dejar por fuera las que peor salen: se compara casi todo lo que cerró
       okDP(p.procesos >= 0.9 * p.de, `(1 bis) la prueba compara al menos nueve de cada diez de las que cerraron → ${p.procesos} de ${p.de}`);
       okDP(d && d.prueba && d.prueba.includes(` de las ${String(p.de).replace(/\B(?=(\d{3})+$)/g, ".")} licitaciones que cerraron en ${TABLA.prueba.anio} con tres o más ofertas y ya se adjudicaron: `), `(1 bis) y la fuente lo dice → «${d && d.prueba}»`);
@@ -64399,6 +64426,9 @@ async function main() {
           okDP(r.status === 200 && a.aplicable === true && a.precio_sugerido === p.cifras.techo_competitivo && a.total_sugerido === p.cifras.adjudicacion_esperada && a.total_sugerido === (hay ? T3 : PO * 0.98) && a.baja_mediana_pct === medida && p.cifras.baja_esperada_pct === medida,
             `(6) Precios, ${cual}: el panel y el ajuste dan el mismo precio, ${hay ? "el de tres o más" : "el de su entidad"}, y la baja es la de la entidad (${medida}) → ${cortaDP([r.status, a.precio_sugerido, p.cifras.techo_competitivo, a.total_sugerido, a.baja_mediana_pct, p.cifras.baja_esperada_pct])}`);
           okDP(hay ? !!p.dos_precios && igualDP(a.dos_precios, p.dos_precios) : a.dos_precios === null && p.dos_precios === null, `(6) Precios, ${cual}: ${hay ? "los dos precios, iguales en los dos sitios" : "sin los dos precios"} → ${cortaDP([a.dos_precios, p.dos_precios])}`);
+          okDP(hay ? c.opcion_de_ganar && igualDP(c.opcion_de_ganar, hoyDP.dosCasos({ modalidad: LIC })) : c.opcion_de_ganar === null, `(6) Precios, ${cual}: la opción de ganar ${hay ? "va en dos casos" : "sigue en su porcentaje"} → ${cortaDP(c.opcion_de_ganar)}`);
+          okDP(!hay || !(c.rentabilidad.advertencias || []).some((x) => /Sin probabilidad de ganar/.test(x)), `(6) Precios, ${cual}: sin avisos de que falta la probabilidad`);
+          okDP(c.rentabilidad.p_ganar > 0 && c.rentabilidad.p_ganar < 1, `(6) Precios, ${cual}: y el porcentaje sigue viajando, que «Lo que deja por intento» sale de él → ${c.rentabilidad.p_ganar}`);
           const como = c.como_leerlo || {};
           okDP(/dos precios/.test(como.piso_techo || "") === hay && /todo el país/.test(como.precio || "") === hay, `(6) Precios, ${cual}: «cómo leerlo» ${hay ? "habla" : "no habla"} de los dos precios → «${como.piso_techo}» · «${como.precio}»`);
           okDP(!suciedad([p, a]).length, `(6) Precios, ${cual}: sin huecos ni ceros → ${suciedad([p, a]).join(" · ")}`);
@@ -64406,6 +64436,13 @@ async function main() {
           const sinTabla = await conTabla({}, (m) => pedirR(modalidad, mas, m.otros[0]), ["../lib/handlers/apu/editor.js"]);
           okDP(igualDP(c, sinTabla.cuerpo), () => `(6) Precios, ${cual}: ni un campo distinto del servicio sin la tabla → ${cortaDP(Object.keys(c).filter((k) => !igualDP(c[k], sinTabla.cuerpo[k])))}`);
         }
+        /* sin poder calcular el porcentaje, en licitación de obra siguen los dos casos: decir «Sin probabilidad de ganar» al lado sería falso */
+        { const rP = require.resolve("../lib/probabilidad.js"), deVerdad = require(rP), modP = require.cache[rP];
+          require.cache[rP] = { ...modP, exports: { ...deVerdad, estimarPDetalle: () => { throw new Error("simulado"); } } };
+          try { await conTabla(TABLA, async (m) => { for (const [cual, mod, hay] of [["licitación de obra", LIC, true], ["menor cuantía", MEN, false]]) {
+            const c = (await pedirR(mod, {}, m.otros[0])).cuerpo, av = (c.rentabilidad.advertencias || []).join(" · ");
+            okDP(c.rentabilidad.p_ganar === null && !!c.opcion_de_ganar === hay && /Sin probabilidad de ganar/.test(av) === !hay && /Sin lo que deja por intento/.test(av) === hay, `(6) Precios sin el porcentaje, ${cual} → ${cortaDP([c.rentabilidad.p_ganar, !!c.opcion_de_ganar, av])}`);
+          } }, ["../lib/handlers/apu/editor.js"]); } finally { require.cache[rP] = modP; } }
         /* EL MISMO PROCESO DICE LO MISMO EN TODAS LAS RUTAS. A cada una el proceso le llega distinto: a la tarjeta, la fila entera; a Precios, lo que
            mande quien lo abre (la tarjeta, Mis procesos, un borrador sin tipo); a la consulta del grupo, la modalidad y el objeto en la dirección;
            y al expediente, la fila o, si el proceso ya no está en la lista, la foto, que del objeto solo tiene el nombre. Si una mirara lo que
@@ -64510,7 +64547,7 @@ async function main() {
        queda ninguno del anterior (ocultos Y vacíos) */
     const pintado = [];   // [dónde, html] de cada licitación de obra que se pinta, para la cerca de lenguaje del final
     await tramoDP("(9) las pantallas", async () => {
-      const pedidosDP = [], { expuesto: A, porId } = appEnVm(["pintarPisoTecho", "pintarRentabilidad", "lineaMargen", "bloqueGanancia", "abrirDetalleGanancia", "moverDetalle: (x) => { Object.assign(gananciaEnDetalle.ajustes, x); pintarDetalleGanancia(); }", "qApuDelExpediente", "pedirGrupo", "espiarEscala: (f) => { const P = window.Pulso, de = P.escalaPosicion; P.escalaPosicion = (o) => { f(o); return de(o); }; return () => { P.escalaPosicion = de; }; }", "abrirConDP: (q) => { paramsProceso = new URLSearchParams(q); return precargarDesdeURL(); }"], { conIds: true, fetch: (u) => { pedidosDP.push(String(u)); return new Promise(() => {}); } });
+      const pedidosDP = [], { expuesto: A, porId } = appEnVm(["pintarPisoTecho", "pintarRentabilidad", "supuestoDePrecios", "lineaMargen", "bloqueGanancia", "abrirDetalleGanancia", "moverDetalle: (x) => { Object.assign(gananciaEnDetalle.ajustes, x); pintarDetalleGanancia(); }", "qApuDelExpediente", "pedirGrupo", "espiarEscala: (f) => { const P = window.Pulso, de = P.escalaPosicion; P.escalaPosicion = (o) => { f(o); return de(o); }; return () => { P.escalaPosicion = de; }; }", "abrirConDP: (q) => { paramsProceso = new URLSearchParams(q); return precargarDesdeURL(); }"], { conIds: true, fetch: (u) => { pedidosDP.push(String(u)); return new Promise(() => {}); } });
       const conClases = (id) => { const s = new Set(["hidden"]); porId(id).classList = { add: (...c) => c.forEach((x) => s.add(x)), remove: (...c) => c.forEach((x) => s.delete(x)), contains: (c) => s.has(c), toggle: (c, f) => { const q = f === undefined ? !s.has(c) : !!f; if (q) s.add(c); else s.delete(c); return q; } }; return s; };
       const caja = conClases("pt-pocas-caja"), renglon = conClases("pt-dos-nota"), escala = conClases("pt-escala");
       const txt = (id) => String(porId(id).textContent), cifraDe = (t) => String(t).replace(/\D/g, ""), llano = (h) => String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;|\u00a0/g, " ").replace(/\s+/g, " ");
@@ -64558,6 +64595,25 @@ async function main() {
         const h = String(porId("rentabilidad-precio").innerHTML), t = llano(h), a = c.ajuste_competitivo, d = a.dos_precios;
         if (d) pintado.push([`el ajuste, ${cual}`, h]);
         okDP(d ? [d.muchas, d.pocas].every((x) => t.includes(x.rotulo) && dice(t, x.precio) && dice(t, x.total)) && !/Baja mediana del mercado|Presupuesto oficial menos esa baja/.test(t) : /Presupuesto oficial menos esa baja/.test(t) && dice(t, a.precio_sugerido) && !/tres o más/.test(t), `(9) el ajuste, ${cual} → «${t.slice(0, 420)}»`);
+        /* LA TARJETA «Probabilidad de ganar»: en licitación de obra, el texto aprobado y ni un porcentaje; en lo demás, el de siempre. Y «Lo que
+           deja por intento», que todavía sale del porcentaje que ya no se ve, dice cuál es y no se pinta en verde */
+        const tarjetas = (x) => { A.pintarRentabilidad(x); return String(porId("rentabilidad").innerHTML).split('<div class="rounded-xl').slice(1); }, la = (T, rot) => T.find((y) => y.includes(`>${rot}</p>`)) || "";
+        const T = tarjetas(c), gana = llano(la(T, "Probabilidad de ganar")), deja = la(T, "Lo que deja por intento"), og = c.opcion_de_ganar, viejo = /\d+(?:,\d+)? %/;
+        okDP(T.length === 9 && !!og === !!d, `(9) la opción de ganar, ${cual}: siguen siendo nueve cifras → ${T.length}`);
+        const delCien = ` «Lo que deja por intento» todavía usa la cuenta de antes: `, sup = A.supuestoDePrecios(c);
+        okDP(og ? gana.includes(og.frase) && gana.includes(og.nota + delCien) && !viejo.test(gana.split(delCien)[0]) && /^\d+(?:,\d+)? %/.test(gana.split(delCien)[1]) && /, un supuesto\. *$/.test(gana) === !!sup : viejo.test(gana) && !/llegan (?:tres|una)/.test(gana), `(9) la opción de ganar, ${cual} → «${gana}»`);
+        const alta = (x) => la(tarjetas({ ...x, rentabilidad: { ...x.rentabilidad, veg: 5e6 } }), "Lo que deja por intento"), baja_ = la(tarjetas({ ...c, rentabilidad: { ...c.rentabilidad, veg: -5e6 } }), "Lo que deja por intento");
+        okDP(og ? /Todavía con la cuenta de antes, que no separa si llegan pocas o muchas ofertas/.test(llano(deja)) && /P\(ganar\) × utilidad − /.test(llano(deja)) && !/cuenta de antes: /.test(llano(deja)) && />supuesto</.test(deja) === !!sup : /P\(ganar\) × utilidad − /.test(llano(deja)) && !/cuenta de antes/.test(llano(deja)), `(9) lo que deja por intento, ${cual} → «${llano(deja)}»`);
+        // con la competencia de la entidad medida (sin la marca de supuesto) el verde de siempre sigue en lo demás, y en licitación de obra no
+        const medida = { ...c, p_ganar_base: { ...c.p_ganar_base, fuente: "entidad" }, competencia_entidad: { nivel: "media", promedio_oferentes: 4, total_procesos: 14 } };
+        okDP(A.supuestoDePrecios(medida) === null && /text-green/.test(alta(medida)) === !og && !/un supuesto|>supuesto</.test(tarjetas(medida).join("")), `(9) lo que deja por intento con base medida, ${cual}: ${og ? "sin verde" : "en verde"} → «${alta(medida).slice(0, 300)}»`);
+        const sinP = tarjetas({ ...c, rentabilidad: { ...c.rentabilidad, p_ganar: null, veg: null } }).join(""); okDP(!/cuenta de antes/.test(sinP) && !/undefined|NaN/.test(sinP), `(9) sin porcentaje no se habla de la cuenta de antes, ${cual}`);
+        okDP(/text-red/.test(baja_), `(9) y una pérdida por intento sigue en rojo, ${cual}`);
+        if (og) {
+          pintado.push([`la opción de ganar, ${cual}`, T.join("")]);
+          const sin = tarjetas({ ...c, opcion_de_ganar: null }); okDP(viejo.test(llano(la(sin, "Probabilidad de ganar"))) && !/cuenta de antes/.test(sin.join("")), `(9) sin los dos casos vuelve el porcentaje, ${cual} → «${llano(la(sin, "Probabilidad de ganar"))}»`);
+        }
+        A.pintarRentabilidad(c);
         okDP(a.baja_propia_pct != null && /su oferta (?:descuenta|pasa el presupuesto oficial en) \d/i.test(t), `(9) el ajuste, ${cual}: y cuánto descuenta su oferta, como siempre → «${t.slice(0, 420)}»`);
         okDP(d && a.baja_mediana_pct != null ? /Lo que se suele bajar en [^:]+: 2 %/.test(t) : !/Lo que se suele bajar en/.test(t), `(9) el ajuste, ${cual}: la baja de la entidad se dice si se midió, y sin historial se calla → «${t.slice(0, 420)}»`);
       }

@@ -4,7 +4,7 @@
 
 # Índice de docs/MEMORIA.md
 
-Derivado del árbol: 2755821 bytes · 498 secciones · 65 con marcador de superación.
+Derivado del árbol: 2759028 bytes · 499 secciones · 65 con marcador de superación.
 Una sección se lee con `sed -n 'A,Bp' docs/MEMORIA.md` (A-B es la columna «Líneas»). Una sección superada
 remite a la que la sustituye y conserva su cuerpo (la crónica no se reescribe). La fecha sale del título;
 «—» es que el título no la lleva. `node tests/mapa.js <término>` da estas mismas coordenadas por término.
@@ -508,4 +508,5 @@ remite a la que la sustituye y conserva su cuerpo (la crónica no se reescribe).
 | SECOP II reparte los archivos por año en varios conjuntos, y la aplicación solo miraba el último (27-dic-2026) | 27-dic-2026 | 22717-22735 | 5026 |  |
 | Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-2026) | 27-dic-2026 | 22736-22760 | 8206 |  |
 | Chrome del dueño, el conector de Vercel y el lector que SECOP II deja sin documentos (28-dic-2026) | 28-dic-2026 | 22761-22772 | 4313 |  |
-| En licitación, dos precios según cuántas ofertas lleguen, y no uno (28-dic-2026) | 28-dic-2026 | 22773-22802 | 10302 |  |
+| En licitación, dos precios según cuántas ofertas lleguen, y no uno (28-dic-2026) | 28-dic-2026 | 22773-22803 | 10396 |  |
+| En licitación de obra, la opción de ganar en dos casos y no en un porcentaje (28-dic-2026) | 28-dic-2026 | 22804-22817 | 3113 |  |
