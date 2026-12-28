@@ -1524,9 +1524,24 @@ const invocarPost = (handler, urlStr, body, headers = {}) =>
    la tanda que tarda— los ejercita el bloque «autollamada del servidor» con servidores propios. */
 const fetchDeVerdad = globalThis.fetch;
 const SUMIDERO_APP_LOCAL = /^https:\/\/app\.local\//;
-globalThis.fetch = (u, o) => (SUMIDERO_APP_LOCAL.test(String(u && u.url ? u.url : u))
-  ? Promise.resolve(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }))
-  : fetchDeVerdad(u, o));
+/* LA SUITE NO SALE A LA RED (28-dic-2026). Desde que los archivos de un proceso se piden a los conjuntos de cada año, dos
+   pruebas que solo simulaban el vivo pedían los demás DE VERDAD: 161 veces por vuelta. Aquí datos.gov.co contesta en medio
+   segundo y todo salía en verde; en GitHub una consulta tardó diez y la entrega salió en rojo. Y el aviso de la mañana ya lo
+   hacía según el día: con el reloj en enero elige otro proceso guardado. Dos reglas, en el único punto por el que pasa todo:
+     · el índice de archivos que ninguna prueba simula está VACÍO, que es lo que contesta datos.gov.co por un proceso inventado;
+     · cualquier otra dirección de afuera falla en el acto diciendo cuál es, y al final la cuenta tiene que ser cero, porque
+       una vía de respaldo puede tragarse ese error. Falta simularla: no quitar la regla. */
+const respuestaJSON = (texto) => Promise.resolve(new Response(texto, { status: 200, headers: { "content-type": "application/json" } }));
+const DE_ESTA_MAQUINA = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/?#]|$)/i, salidasALaRed = [];
+const INDICE_DE_ARCHIVOS = (({ vivo, por_anio }) => new RegExp(`/resource/(${[vivo, ...Object.values(por_anio)].join("|")})\\.json`))(require("../lib/conjuntos_por_anio.js").ARCHIVOS);
+globalThis.fetch = (u, o) => {
+  const a = String(u && u.url ? u.url : u);
+  if (SUMIDERO_APP_LOCAL.test(a)) return respuestaJSON("{}");
+  if (!/^https?:/i.test(a) || DE_ESTA_MAQUINA.test(a)) return fetchDeVerdad(u, o);
+  if (INDICE_DE_ARCHIVOS.test(a)) return respuestaJSON("[]");
+  salidasALaRed.push(a.slice(0, 220));
+  return Promise.reject(new Error(`la suite no sale a la red: ${a.slice(0, 220)}`));
+};
 
 const escuchar = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () => r(server.address().port)));
 
@@ -71454,6 +71469,7 @@ okIP(/no los permite el pliego|pliego no lo permite/.test(cP30.nota || ""), `el 
     throw new Error(`E2E_SOLO=«${process.env.E2E_SOLO}» no casa con ningún bloque de los ${BLOQUES.length} que hay. `
       + "Vea los rótulos con `node tests/e2e.js --indice`. Un filtro que no casa no es una corrida en verde: es un filtro mal escrito.");
   }
+  assert.deepStrictEqual(salidasALaRed, [], `la suite no sale a la red: falta simular ${salidasALaRed.length} consulta(s)`);
   /* El cierre se imprime por `logReal`: en silencio, el aviso de que la corrida
      fue PARCIAL no puede quedarse en el buffer — es justo lo que hay que ver. */
   if (SOLO) {
