@@ -24,6 +24,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { archivosJs, operacionesDeRouter } = require("./routers.js");
 
 const RAIZ = path.join(__dirname, "..");
 
@@ -36,20 +37,6 @@ function git(args) {
   }
 }
 
-function archivosJs(dir, recursivo) {
-  const abs = path.join(RAIZ, dir);
-  if (!fs.existsSync(abs)) return [];
-  const salida = [];
-  for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
-    if (e.isDirectory() && recursivo) {
-      salida.push(...archivosJs(path.join(dir, e.name), true));
-    } else if (e.isFile() && e.name.endsWith(".js")) {
-      salida.push(path.join(dir, e.name));
-    }
-  }
-  return salida;
-}
-
 function contarExtension(dir, ext, recursivo) {
   const abs = path.join(RAIZ, dir);
   if (!fs.existsSync(abs)) return null;
@@ -59,47 +46,6 @@ function contarExtension(dir, ext, recursivo) {
     else if (e.isFile() && e.name.endsWith(ext)) n += 1;
   }
   return n;
-}
-
-/* — Operaciones de un router, con la vía de derivación declarada — */
-function operacionesDeRouter(archivo) {
-  const fuente = fs.readFileSync(path.join(RAIZ, archivo), "utf8");
-  const dominio = path.basename(archivo, ".js");
-  const handlers = archivosJs(path.join("lib", "handlers", dominio), false);
-
-  // Parámetro de despacho: qué claves de la query mira el router.
-  const parametros = [];
-  for (const p of ["op", "accion", "vista"]) {
-    if (new RegExp(`q\\.${p}\\b|query\\.${p}\\b`).test(fuente)) parametros.push(p);
-  }
-
-  // Vía 1: mapa `clave: () => …require(...)` en el router. El valor puede ser
-  // el require directo o un envoltorio (`() => (req, res) => require(...)`,
-  // como "consorcio-simular" en api/perfil.js): basta que la línea de la
-  // clave lleve `() =>` y un `require(`.
-  const mapa = [...fuente.matchAll(/^\s*"?([a-z0-9_-]+)"?\s*:\s*\(\)\s*=>.*require\(/gm)].map((m) => m[1]);
-  if (mapa.length) return { parametros, operaciones: mapa, via: "mapa del router", handlers };
-
-  // Vía 2: `const ACCIONES = [...]` en router o handlers.
-  const fuentes = [fuente, ...handlers.map((h) => fs.readFileSync(path.join(RAIZ, h), "utf8"))];
-  for (const f of fuentes) {
-    const m = f.match(/const\s+ACCIONES\s*=\s*\[([^\]]+)\]/);
-    if (m) {
-      const acciones = [...m[1].matchAll(/"([a-z0-9_-]+)"/g)].map((x) => x[1]);
-      if (acciones.length) return { parametros, operaciones: acciones, via: "ACCIONES del handler", handlers };
-    }
-  }
-
-  // Vía 3: literales comparados + claves de VISTA_POR_OP como alias.
-  const literales = new Set();
-  for (const f of fuentes) {
-    for (const m of f.matchAll(/(?:op|accion|vista)\s*===\s*"([a-z0-9_-]+)"/g)) literales.add(m[1]);
-    const vpo = f.match(/const\s+VISTA_POR_OP\s*=\s*\{([^}]+)\}/);
-    if (vpo) for (const m of vpo[1].matchAll(/"?([a-z0-9_-]+)"?\s*:/g)) literales.add(m[1]);
-  }
-  if (literales.size) return { parametros, operaciones: [...literales].sort(), via: "literales comparados (router + handlers)", handlers };
-
-  return { parametros, operaciones: null, via: "no derivable: leer el router", handlers };
 }
 
 /* — Puntos de llamada de lib/auth — */

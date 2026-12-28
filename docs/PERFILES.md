@@ -178,7 +178,8 @@ E daba 120 a una razón de 3 y CF daba 0 a una liquidez de 0,9):
 
 Comprobado con el ejemplo oficial de la Guía (Consorcio AB, num. 12): 17.340.000.000 exactos.
 
-`SMMLV 2026 = $1.750.905`.
+El salario mínimo de cada año, con su decreto, está en `lib/salario_minimo.js` y en ningún otro sitio. La capacidad
+de cada proceso se mide con el del año en que se publicó su pliego definitivo (la misma Guía, p. 12).
 
 ## Estimaciones y limitaciones (honestas, visibles)
 

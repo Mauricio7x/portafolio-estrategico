@@ -417,12 +417,15 @@ aplica `(presupuestoCOP || 0) / SMMLV` (`:131`) y `factorE` devuelve 120, el má
 igual que hace el alta del RUP en `lib/handlers/admin/rup.js:257` al pasar 0 (verificado con
 `node -e`: `crp(helder, null) === crp(helder, 0)`). Por eso en ese caso la K viaja con
 `nota: "calculada sin presupuesto oficial: el factor de experiencia se tomó al máximo; es una cota
-superior"`, y el prompt lo transmite así. `smmlv_vigente` = `SMMLV` (`lib/perfiles.js:58`, con
-origen).
+superior"`, y el prompt lo transmite así. `smmlv_vigente` = el salario mínimo del año en que se publicó
+el pliego (`lib/salario_minimo.js`, con su decreto en `origen_smmlv`); si el proceso cierra en otro año
+viajan también `smmlv_al_cierre` y `nota_smmlv` (26-dic-2026).
 
 **`lecturas_de_la_app`** (sobre el texto completo): `requisitos_numericos` =
 `extraerHabilitantes(texto)` y, por cada requisito con `perfil` en `REQUISITOS` (`lib/diff.js:95-103`),
-`valor_del_perfil` y `cumple_segun_la_app` (`si` / `no` / `sin_dato`) con `cumpleRequisito`;
+`valor_del_perfil` y `cumple_segun_la_app` (`si` / `no` / `sin_dato`) con `cumpleRequisito` —en
+`experiencia_smmlv` va también `nota_del_anio` cuando el salario del año en que se publicó y el del año en
+que cierra responden distinto (27-dic-2026)—;
 `deducciones` = `leerDeducciones(texto).conceptos` + `incompleto: true`; `hitos` =
 `combinarHitos(hitosDeFila(fila), extraerHitos(texto).hitos)`; `cambios_de_habilitantes` = último
 `pliego:{id}:diff:{n}.habilitantes.cambios` si existe; `adendas_del_dataset` = `fila._cambios` si
@@ -878,7 +881,10 @@ del modelo pasa por `esc()`. Navegador real a 390 px con consola limpia antes de
 `h = sha256(hash_texto | sha256(PROMPT_SISTEMA) | sha256(JSON de NORMAS_CITABLES y CONTEXTO_PUBLICO) | modelo | esfuerzo | sha256(JSON del perfil que
 viaja en la entrada) | sello_fila).slice(0, 16)`. `hash_texto` es el `hash` de la versión
 (`lib/diff.js:181`); el hash del PERFIL RESUELTO cubre por igual los perfiles fijos, los `rup_…` y
-los consorcios `cons_…` (que `config:perfiles:version` no cubre) y el modo sin perfil; `sello_fila`
+los consorcios `cons_…` (que `config:perfiles:version` no cubre) y el modo sin perfil. Del perfil no
+entran el texto de `origen_smmlv` ni los datos del otro año (`smmlv_al_cierre`, `nota_smmlv`): lo que depende de
+ellos se calcula al servir, y con ellos dentro ningún dictamen guardado habría vuelto a salir (27-dic-2026).
+`sello_fila`
 = sha256 de los seis campos que vigila `lib/adendas.js` (`fecha_cierre`, `precio_base`, `duracion`,
 `unidad_de_duracion`, objeto, modalidad), para que una adenda publicada en el dataset sin nuevo
 texto también invalide. Valor: la respuesta 200 sin `cache` ni `duracionMs`, escrita con

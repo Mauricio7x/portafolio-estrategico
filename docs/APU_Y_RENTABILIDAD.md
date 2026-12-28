@@ -230,5 +230,5 @@ geografía. Publicar un gradiente regional de AIU sería fabricar una precisión
   precio global (en global **no** se reconocen mayores cantidades; en unitarios sí, y una mayor
   cantidad **no** es una adición), contribución del 5 % sobre el valor sin impuestos y también sobre
   las adiciones.
-- `CLAUDE.md` — SMMLV 2026 `$1.750.905`. Sirve de contraste: el jornal de ayudante del catálogo
+- `lib/salario_minimo.js` — el salario mínimo de cada año con su decreto (2026: `$1.750.905`). Sirve de contraste: el jornal de ayudante del catálogo
   (71.196/día × 24 días ≈ $1,71 M/mes) queda justo bajo el mínimo, que es donde debe estar.

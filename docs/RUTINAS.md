@@ -9,6 +9,16 @@
 abajo están escritos, no creados: hasta que el dueño los cree en la web, nadie corre la suite de
 madrugada, nadie mira producción por la mañana y nadie avisa en diciembre del salario mínimo.
 
+**Medido el 27-dic-2026, en la lista de tareas programadas de la cuenta: hay siete con horario y solo una
+llega al final**, la que interpreta evaluaciones cada madrugada, y en las ocho corridas que se miraron (19 a 26
+de diciembre) contestó «0 pendientes»: la que LEE los documentos nuevos está apagada y no le deja nada. Mientras
+siga así no crece el número de evaluaciones completas con que se decide el 31-ene-2027 si Precios da un
+porcentaje de ganar según el precio. La de investigación se dispara cada miércoles y se detiene en su primer
+paso desde octubre (el motivo, en `docs/ORGANIZACION_AGENTES.md` § 3.18). Las tres de abajo existen y están
+apagadas: la del primero de mes, desde el 27-sep; la suite de madrugada y el vigilante de la mañana, desde el
+27-nov, cuando el servidor las apagó —con la que lee evaluaciones— porque el modelo con que corrían pide
+créditos de uso. Encenderlas, o cambiarles el modelo, es decisión del dueño.
+
 Una rutina es una sesión de Claude Code que arranca sola a una hora fija, corre en la nube y deja su
 resultado en la lista de sesiones. Sirve para el trabajo que se repite y que nadie recuerda: mirar si
 producción sigue viva, correr la suite de madrugada, o acordarse en diciembre de que sale el decreto
@@ -281,6 +291,10 @@ entorno de su entorno» y sigue con lo que no dependa de la aplicación.
 MIRA QUÉ MES ES Y HAZ SOLO LO QUE TOCA. Si no toca nada, dilo en una línea y termina.
 
 TODOS LOS MESES
+- La revisión general: node tools/investigacion/revision.js (segundos, solo lee). Dice qué se venció
+  (salario, umbral de mipyme, garantías, documentos tipo), si datos.gov.co quitó una columna, dejó de
+  actualizar un conjunto o se llevó un año a otro, y qué lleva más de 180 días sin medirse. Cada ✘ se
+  comprueba en su fuente antes de tocar nada; cómo se atiende lo dice la habilidad investigar, apartado B.
 - Frescura de los catálogos: _meta de data/apu_retail.json y data/apu_invias.json trae su fecha de
   captura. Si pasa de 60 días, dilo con la fecha y los días. Se refrescan con
   node tests/capturar_retail.js y node tests/capturar_invias.js — herramientas MANUALES con red que
@@ -294,18 +308,20 @@ TODOS LOS MESES
   pregúntale las de verdad. No las cambies por tu cuenta.
 
 DICIEMBRE · el salario mínimo del año siguiente
-El decreto de salario mínimo y auxilio de transporte sale a mediados o finales de diciembre. Búscalo
-en fuente oficial y cita número de decreto y fecha. Si ya salió: lib/perfiles.js tiene SMMLV como
-literal y lib/parametros.js tiene DEFAULTS.smmlv editable desde «Mi empresa». ESTÁ ESCRITO DOS VECES,
-y está medido que cambiar el parámetro mueve los APU pero NO la capacidad residual ni el dictamen
-—que además publica origen_smmlv: «el configurado en la aplicación» sin serlo—. Abre pull request en
-rama claude/… que actualice los dos sitios y el auxilio de transporte, con la cita de la fuente, y di
-que la duplicidad sigue ahí. Si el decreto no ha salido, dilo y NO inventes ninguna cifra.
+Son DOS decretos, el del salario y el del auxilio de transporte, y salen a mediados o finales de
+diciembre. Búscalos en fuente oficial, ábrelos y cita número, fecha y página. Si ya salieron, se agrega
+UNA fila a la tabla de lib/salario_minimo.js: de ahí salen la capacidad, la experiencia, los topes, los
+precios y el dictamen, y el cambio entra solo a la medianoche del 1 de enero en Colombia. No edites
+ninguna otra cifra de salario: la suite no la deja pasar. Comprueba con el reloj adelantado,
+node tools/investigacion/bloques.js --dias 15, y abre pull request en rama claude/… con la cita. Si los
+decretos no han salido, dilo y NO inventes ninguna cifra.
 
 ENERO · la vigencia nueva
-Comprueba que el salario mínimo y el auxilio de transporte del año en curso son los que están en el
-código. Si diciembre no lo cerró, ciérralo ahora: el 1 de enero cada K, cada tope de RUP y cada mano
-de obra de APU ya deciden con la cifra del año pasado. El Plan Anual de Adquisiciones se publica
+Si la revisión general dice que falta el salario del año en curso, ciérralo ahora: cada K, cada tope de
+RUP y cada mano de obra de APU están decidiendo con la cifra del año pasado. El umbral de mipyme de
+Colombia Compra también cambia con el año y puede tardar (el de 2026 se anunció el 24 de marzo):
+mientras no salga, no lo cambies. Mira si datos.gov.co pasó el año que terminó a un conjunto aparte (la
+revisión lo dice): es una línea en lib/conjuntos_por_anio.js. El Plan Anual de Adquisiciones se publica
 antes del 31 de enero.
 
 FEBRERO · el PAA

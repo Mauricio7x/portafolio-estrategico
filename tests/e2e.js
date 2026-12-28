@@ -220,6 +220,11 @@ const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 const CIERRE_FUTURO = `${iso(Date.now() + 30 * 86400e3)}T17:00:00.000`;
 const CIERRE_FUTURO_2 = `${iso(Date.now() + 45 * 86400e3)}T17:00:00.000`;
 const CIERRE_VENCIDO = `${iso(Date.now() - 60 * 86400e3)}T17:00:00.000`;
+/* EL SELLO DE UNA FILA VIEJA NO PUEDE SER DE MAÑANA (26-dic-2026). Las del mes en curso llevaban el del
+   día 5: los primeros días de enero —cuando no hay otro mes— TODAS quedaban selladas en el futuro, y la
+   versión que el delta traía ese día perdía contra la vieja («gana el sello más nuevo»). La suite caía en
+   rojo del 1 al 5 de enero. Tope de cuatro días atrás: fuera del solape del delta (48 h). */
+const selloViejo = (mes, dia) => new Date(Math.min(Date.parse(`${mes}-${dia}T12:00:00.000Z`), Date.now() - 4 * 86400e3)).toISOString();
 
 function generarDataset() {
   const filas = [];
@@ -231,7 +236,7 @@ function generarDataset() {
       const tipo = i % 10;
       const f = {
         ":id": id,
-        ":updated_at": `${mes}-05T12:00:00.000Z`, // viejo: no cae en el solape del delta
+        ":updated_at": selloViejo(mes, "05"), // viejo: no cae en el solape del delta
         id_del_proceso: `CO1.REQ.${n}`,
         referencia_del_proceso: `REF-${n}`,
         fecha_de_publicacion_del: `${mes}-10T08:00:00.000`,
@@ -424,7 +429,7 @@ const CLASE_AFIN = "80141600";   // fuera de los dos RUP; afín a 72141000 en el
 let _seqExtra = 0;
 function extrasDelMes(mes) {
   const base = (n, extra) => ({
-    ":id": `extra-${mes}-${n}`, ":updated_at": `${mes}-06T12:00:00.000Z`,
+    ":id": `extra-${mes}-${n}`, ":updated_at": selloViejo(mes, "06"),
     id_del_proceso: `CO1.EXTRA.${mes}.${n}`, referencia_del_proceso: `REF-EXTRA-${mes}-${n}`,
     fecha_de_publicacion_del: `${mes}-12T08:00:00.000`,
     entidad: "ALCALDÍA DE PURIFICACIÓN", ciudad_entidad: "PURIFICACIÓN", departamento_entidad: "Tolima",
@@ -1519,11 +1524,45 @@ const invocarPost = (handler, urlStr, body, headers = {}) =>
    la tanda que tarda— los ejercita el bloque «autollamada del servidor» con servidores propios. */
 const fetchDeVerdad = globalThis.fetch;
 const SUMIDERO_APP_LOCAL = /^https:\/\/app\.local\//;
-globalThis.fetch = (u, o) => (SUMIDERO_APP_LOCAL.test(String(u && u.url ? u.url : u))
-  ? Promise.resolve(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }))
-  : fetchDeVerdad(u, o));
+/* LA SUITE NO SALE A LA RED (28-dic-2026). Desde que los archivos de un proceso se piden a los conjuntos de cada año, dos
+   pruebas que solo simulaban el vivo pedían los demás DE VERDAD: 161 veces por vuelta. Aquí datos.gov.co contesta en medio
+   segundo y todo salía en verde; en GitHub una consulta tardó diez y la entrega salió en rojo. Y el aviso de la mañana ya lo
+   hacía según el día: con el reloj en enero elige otro proceso guardado. Dos reglas, en el único punto por el que pasa todo:
+     · el índice de archivos que ninguna prueba simula está VACÍO, que es lo que contesta datos.gov.co por un proceso inventado;
+     · cualquier otra dirección de afuera falla en el acto diciendo cuál es, y al final la cuenta tiene que ser cero, porque
+       una vía de respaldo puede tragarse ese error. Falta simularla: no quitar la regla. */
+const respuestaJSON = (texto) => Promise.resolve(new Response(texto, { status: 200, headers: { "content-type": "application/json" } }));
+const DE_ESTA_MAQUINA = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/?#]|$)/i, salidasALaRed = [];
+const INDICE_DE_ARCHIVOS = (({ vivo, por_anio }) => new RegExp(`/resource/(${[vivo, ...Object.values(por_anio)].join("|")})\\.json`))(require("../lib/conjuntos_por_anio.js").ARCHIVOS);
+globalThis.fetch = (u, o) => {
+  const a = String(u && u.url ? u.url : u);
+  if (SUMIDERO_APP_LOCAL.test(a)) return respuestaJSON("{}");
+  if (!/^https?:/i.test(a) || DE_ESTA_MAQUINA.test(a)) return fetchDeVerdad(u, o);
+  if (INDICE_DE_ARCHIVOS.test(a)) return respuestaJSON("[]");
+  salidasALaRed.push(a.slice(0, 220));
+  return Promise.reject(new Error(`la suite no sale a la red: ${a.slice(0, 220)}`));
+};
 
 const escuchar = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () => r(server.address().port)));
+
+/* Corre `fn` con el reloj parado en `cuando` (26-dic-2026): lo que depende del AÑO —el salario mínimo, un
+   umbral, los festivos— se prueba a los dos lados del 1 de enero sin esperar a enero. Mueve `Date.now`,
+   que es a lo que preguntan lib/habiles y lib/salario_minimo; `new Date()` a secas no se entera. */
+function conReloj(cuando, fn) {
+  const real = Date.now, t = Date.parse(cuando);
+  if (!Number.isFinite(t)) throw new Error(`conReloj: fecha ilegible «${cuando}»`);
+  const volver = () => { Date.now = real; };
+  Date.now = () => t;
+  let r;
+  try { r = fn(); } catch (e) { volver(); throw e; }
+  if (r && typeof r.then === "function") return r.then((v) => { volver(); return v; }, (e) => { volver(); throw e; });
+  volver();
+  return r;
+}
+/* Los procesos de prueba publicados en 2026 van con el salario mínimo de 2026: la capacidad y el capital de los
+   perfiles están en pesos, así que «5.500 salarios» no es el mismo proceso cada año. Uno sin fecha, con el de hoy. */
+const SM_2026 = require("../lib/salario_minimo.js").TABLA[2026].salario;
+const SALARIOS_2026 = require("../lib/salario_minimo.js").salariosDelProceso({ fecha_de_publicacion_fase_3: "2026-09-01T10:00:00.000" }, Date.parse("2026-09-03T15:00:00Z"));
 
 /* Quita comentarios de un fuente antes de vigilarlo con expresiones regulares:
    varios comentarios CITAN a propósito el código defectuoso que explican, y una
@@ -1569,49 +1608,7 @@ const textosDe = (v, out = []) => {
 const SOLO = (process.env.E2E_SOLO || "").trim().toLowerCase();
 const SILENCIO = process.env.E2E_SILENCIO === "1";
 const BLOQUES = [];                       // censo de lo que el filtro conoce
-/* app.js REAL en un vm con todos los <script> de index.html, exponiendo las funciones pedidas al final del IIFE
-   (PLAN_X20, 11-nov-2026: lo usan «unidad competencia por tamaño» y «unidad simulacro del consorcio"). */
-function appEnVm(exponer, { fetch: fetchDado = null, conVentana = false, conIds = false } = {}) {
-  const vm = require("vm");
-  const pub = (f) => path.join(__dirname, "..", "public", f);
-  const orden = [...fs.readFileSync(pub("index.html"), "utf8").replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script src="\/([a-z_]+\.js)"><\/script>/g)].map((x) => x[1]);
-  const nodo = () => new Proxy({ value: "", textContent: "", innerHTML: "", hidden: false, checked: false, disabled: false, dataset: {}, style: {}, options: [], children: [],
-    selectedOptions: [{ text: "", value: "" }], classList: { add() {}, remove() {}, toggle() {}, contains: () => false } },
-  { get: (t, k) => (k in t ? t[k] : k === Symbol.toPrimitive ? () => "" : typeof k === "symbol" || k === "then" ? undefined : () => nodo()), set: (t, k, val) => { t[k] = val; return true; } });
-  const almacen = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, val) => m.set(k, String(val)), removeItem: (k) => m.delete(k), clear: () => m.clear() }; };
-  const ctx = { console, URL, URLSearchParams, Intl, TextEncoder, TextDecoder, AbortController, structuredClone, queueMicrotask,
-    setTimeout: () => 1, setInterval: () => 1, clearTimeout() {}, clearInterval() {}, requestAnimationFrame: () => 1,
-    fetch: fetchDado || (() => new Promise(() => {})), history: { replaceState() {}, pushState() {} }, navigator: { language: "es-CO", userAgent: "node", clipboard: {} },
-    location: { search: "", hash: "", href: "http://localhost/", pathname: "/", origin: "http://localhost", replace() {}, assign() {} },
-    sessionStorage: almacen(), localStorage: almacen(), matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
-    getComputedStyle: () => ({ getPropertyValue: () => "" }), addEventListener() {}, removeEventListener() {}, scrollTo() {},
-    IntersectionObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
-    Event: class {}, CustomEvent: class {}, Blob: class {}, FormData: class {}, CSS: { supports: () => false, escape: (x) => x } };
-  /* `conIds` (27-dic-2026): cada id es SIEMPRE el mismo nodo y guarda sus oyentes, para pulsar y leer lo pintado */
-  const porId = new Map(), oyentes = new Map();
-  const deId = (id) => {
-    if (!conIds) return nodo();
-    if (!porId.has(id)) {
-      const n = nodo();
-      n.addEventListener = (ev, fn) => { const k = `${id} ${ev}`; if (!oyentes.has(k)) oyentes.set(k, []); oyentes.get(k).push(fn); };
-      porId.set(id, n);
-    }
-    return porId.get(id);
-  };
-  const disparar = (id, ev, e) => (oyentes.get(`${id} ${ev}`) || []).map((fn) => fn(e));
-  ctx.document = { getElementById: deId, querySelector: () => nodo(), querySelectorAll: () => [], createElement: () => nodo(), addEventListener() {},
-    body: nodo(), documentElement: nodo(), readyState: "complete", visibilityState: "visible" };
-  ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
-  vm.createContext(ctx);
-  for (const f of orden) {
-    let src = fs.readFileSync(pub(f), "utf8");
-    if (f === "app.js") { const i = src.lastIndexOf("})();"); src = `${src.slice(0, i)}window.__expuesto = { ${exponer.join(", ")} };\n${src.slice(i)}`; }
-    vm.runInContext(src, ctx, { filename: `public/${f}` });
-  }
-  assert.ok(ctx.__expuesto, "el arranque de app.js no llegó al final del IIFE");
-  if (conIds) return { expuesto: ctx.__expuesto, porId: deId, disparar };
-  return conVentana ? { expuesto: ctx.__expuesto, ventana: ctx } : ctx.__expuesto;
-}
+const { appEnVm } = require("./app_en_vm.js"); // la pantalla real en un vm: la usan varias unidades y el laboratorio
 
 function corre(rotulo) {
   const va = !SOLO || rotulo.toLowerCase().includes(SOLO);
@@ -1800,7 +1797,8 @@ async function main() {
         assert.ok(/^no se pudo consultar /.test(motivo), `${sitio}: el motivo empieza diciendo el hecho: «${motivo}»`);
         assert.ok(!ID_DATASET.test(motivo) && !/HTTP|agotados/.test(motivo), `${sitio}: el motivo no puede encabezarse con un id de dataset ni llevar código: «${motivo}»`);
         assert.ok(/vuelva a intentarlo/.test(motivo), `${sitio}: el motivo dice qué hacer: «${motivo}»`);
-        assert.ok(/^[a-z0-9]{4}-[a-z0-9]{4}$/.test(fuente), `${sitio}: el id del dataset viaja en \`fuente\` (${fuente})`);
+        // de los archivos son varios: SECOP II los reparte por año (lib/conjuntos_por_anio.js) y este proceso no trae fecha
+        assert.ok(/^[a-z0-9]{4}-[a-z0-9]{4}$/.test(fuente) || (sitio === "documentos" && /^([a-z0-9]{4}-[a-z0-9]{4} y )+dmgg-8hin$/.test(fuente)), `${sitio}: el id del dataset viaja en \`fuente\` (${fuente})`);
       }
       // CENSO del fuente (sin comentarios): ningún texto de `motivo:` ni `error:` en lib/ lleva un id de dataset ni ${DATASET
       const hallazgosId = [];
@@ -5035,6 +5033,18 @@ async function main() {
       assert.ok(lleno.plan.includes("X2") && !lleno.plan.includes("X1"), `[MUT] con el cupo lleno, el Anexo 2 que rige se lee y el viejo no: ${lleno.plan.join(",")}`);
       assert.ok(sinExcel.plan.every((id) => lleno.plan.includes(id)) && lleno.plan.length === sinExcel.plan.length + 1, `no saca a ningún documento que ya se leía: ${lleno.plan.join(",")}`);
       assert.strictEqual(lleno.archivos.find((a) => a.id_documento === "X1").motivo_omision, "tope de documentos leídos solos", "el viejo sigue fuera, con su motivo");
+      /* …NI AUNQUE EL PROCESO PASE DE 150 ARCHIVOS (27-dic-2026, medido: las 15 obras que lo traían así lo perdían): el tope se lleva los «otros» */
+      const muchos = Array.from({ length: 180 }, (_, i) => archivo(`O${i}`, `Plano ${i}.pdf`, "2026-09-10"));
+      const largo = Dp.planDeLectura([...muchos, viejo, nuevo].map(crudo));
+      assert.ok(largo.archivos.length === 150 && largo.plan.includes("X2") && ["X1", "X2"].every((id) => largo.archivos.some((a) => a.id_documento === id)) && largo.resumen.publicados === 182, `[MUT] el Anexo 2 que rige no se cae de la lista: ${largo.plan.join(",")} · ${largo.archivos.length}`);
+      assert.deepStrictEqual(Dp.planDeLectura([...adendas, viejo, nuevo].map(crudo), { sinTope: true }).plan, lleno.plan, "y sin el tope, donde todo cabía, el plan es el mismo");
+      assert.strictEqual(Dp.planDeLectura(muchos.map(crudo), { sinTope: true }).archivos.length, 180, "quien busca un documento los ve todos");
+      /* EL DÍA DE CARGA ES EL SIGUIENTE AL ESCRITO (27-dic-2026): datos.gov.co escribe la medianoche UTC en hora de Colombia, «T19:00» de la víspera */
+      const cargado = (f) => Dp.clasificarArchivo({ id_documento: "1", nombre_archivo: "a.pdf", extensi_n: "pdf", fecha_carga: f }).fecha_carga;
+      assert.deepStrictEqual(["2026-07-28T19:00:00.000", "2025-12-31T19:00:00.000", "2026-07-28", "2026-07-28T10:00:00.000", "2026-07-28T00:00:00.000", null, "ayer"].map(cargado), ["2026-07-29", "2026-01-01", "2026-07-28", "2026-07-28", "2026-07-28", null, null], "[MUT] solo la hora corrida se corrige");
+      const excelDelCierre = Dp.clasificarArchivo({ id_documento: "9", nombre_archivo: "PROPUESTA ECONOMICA.xlsx", extensi_n: "xlsx", fecha_carga: "2026-09-29T19:00:00.000" }, { cierre: "2026-09-30" });
+      assert.notStrictEqual(excelDelCierre.tipo, "presupuesto", "[MUT] el Excel que se abre el día del cierre es de un competidor, no el formulario de la entidad");
+      assert.strictEqual(Dp.clasificarArchivo({ id_documento: "9", nombre_archivo: "PROPUESTA ECONOMICA.xlsx", extensi_n: "xlsx", fecha_carga: "2026-09-28T19:00:00.000" }, { cierre: "2026-09-30" }).tipo, "presupuesto", "el de la víspera sigue siendo el de la entidad");
       // …y si el día más nuevo de la familia es un PDF, ningún Excel viejo pasa el tope
       const conPdf = Dp.planDeLectura([...adendas, nuevo, archivo("P9", "Cronograma definitivo.pdf", "2026-09-30")].map(crudo));
       assert.ok(!conPdf.plan.includes("X2"), `el que pasa el tope es el del día que rige, no cualquier Excel: ${conPdf.plan.join(",")}`);
@@ -5142,7 +5152,8 @@ async function main() {
     {
       const Sg = require("../lib/seguimiento.js");
       const Cas = require("../public/casillero.js");
-      const arch = (id, nombre, fecha, ext = "pdf", extra = {}) => Dp.clasificarArchivo({ id_documento: id, nombre_archivo: nombre, extensi_n: ext, fecha_carga: `${fecha}T19:00:00.000`,
+      const vispera = (f) => new Date(Date.parse(f) - 864e5).toISOString().slice(0, 10);   // datos.gov.co escribe el día de carga como las 19:00 de la víspera
+      const arch = (id, nombre, fecha, ext = "pdf", extra = {}) => Dp.clasificarArchivo({ id_documento: id, nombre_archivo: nombre, extensi_n: ext, fecha_carga: `${vispera(fecha)}T19:00:00.000`,
         url_descarga_documento: { url: `https://community.secop.gov.co/Public/Archive/RetrieveFile/Index?DocumentId=${id}` }, tamanno_archivo: "40000", ...extra });
       const anexoP = arch("7", "Anexo 2 Cronograma.pdf", "2026-10-01"), ad1 = arch("8", "Adenda No. 1.pdf", "2026-10-10"), ad2 = arch("9", "Adenda No. 2.pdf", "2026-10-20");
       const formato = arch("10", "Formato economico ajustado adenda 2.xlsx", "2026-10-21", "xlsx"), zipA = arch("11", "Documentos modificados con adenda 3.zip", "2026-10-22", "zip");
@@ -5980,6 +5991,8 @@ async function main() {
     const resolucionP = { tipo: "resolucion", nombre: "RESOLUCION DE ADJUDICACION SA-2026-12.pdf", legible: true, fecha_carga: "2026-10-22" };
     assert.strictEqual(Ev.elegirDocumento([juridico, resolucionP]).papel, "resolucion_adjudicacion", "la resolución antes que el informe jurídico solo");
     assert.strictEqual(Ev.elegirDocumento([juridico]).papel, "informe_parcial", "sin otro documento, el parcial se lee igual");
+    assert.deepStrictEqual(Ev.PRIORIDAD, ["informe_evaluacion", "resolucion_adjudicacion", "informe_evaluacion_por_nombre", "resolucion_adjudicacion_por_nombre", "acta", "resolucion_adjudicacion_por_dia", "informe_parcial", "informe_parcial_por_nombre"],
+      "el orden en que se elige y con qué se reconoció, como lo anota tools/analisis/adjudicacion/piloto_nivel3.js");
     for (const nombre of ["INFORME DE EVALUACION TECNICA Y ECONOMICA.pdf", "INFORME DE EVALUACION JURIDICO, TECNICO Y FINANCIERO.pdf", "INFORME DE EVALUACION FINANCIERA Y PONDERACION.pdf"]) {
       assert.strictEqual(Ev.papel({ tipo: "informe_evaluacion", nombre }), "informe_evaluacion", `«${nombre}» no es parcial`);
     }
@@ -5992,6 +6005,63 @@ async function main() {
     }
     for (const nombre of ["Informe de evaluación de experiencia.pdf", "INFORME EVALUACION JURIDICA GENERAL.pdf"]) {
       assert.strictEqual(Ev.papel({ tipo: "informe_evaluacion", nombre }), "informe_parcial", `«${nombre}» es parcial`);
+    }
+    /* EL INFORME QUE NO SE LLAMA «INFORME» (27-dic-2026): nombres reales de datos.gov.co, clasificados por la función REAL. En 600 obras
+       adjudicadas la aplicación no lo encontraba en 122, y en 77 estaba publicado con un nombre de estos */
+    {
+      const clas = (nombre, fecha_carga = "2026-09-20") => require("../lib/documentos_proceso").clasificarArchivo({ nombre_archivo: nombre, extensi_n: "pdf", fecha_carga }, { cierre: "2026-09-01" });
+      const elegido = (...nombres) => { const d = Ev.elegirDocumento(nombres.map((x) => (typeof x === "string" ? clas(x) : clas(...x)))); return d ? `${d.papel}: ${d.nombre}` : null; };
+      for (const [papel, nombre] of [
+        ["informe_evaluacion", "2 Evaluacion definitiva SAMC-002-2025 Palomar.pdf"], ["informe_evaluacion", "CONSOLIDADO DEFINITIVOEVALUACION FINAL - ICCU-LP-040 DE 2025.pdf"],
+        ["informe_evaluacion", "GCCON-F-039-ConsolidadoevaluacionV03def.pdf"], ["resolucion_adjudicacion", "RES_ 0726 27052026 POR LA CUAL SE ADJUDICA EL CONTRATO CORRESPONDIENTE A LA LICITACION PUBLICA LP-001-2026.pdf"],
+        ["resolucion_adjudicacion", "25001035 H4  de 2025- Acto de Adjudicación  #157 CERRAMIENTO PALONEGRO.pdf"], ["resolucion_adjudicacion", "RECOMENDACION COMITE EVALUADOR JARDINES.pdf"],
+        ["informe_parcial", "EVALUACION FINANCIERA DEFINITIVA 08-25.pdf"], ["informe_parcial", "1-30_EvaluacionFinalTecnica.pdf"], ["informe_parcial", "5. EVALUACIÓN K RESIDUAL SAMC-002-2025 DEF.pdf"],
+      ]) assert.strictEqual(elegido(nombre), `${papel}: ${nombre}`, `[MUT] «${nombre}» es ${papel}`);
+      assert.strictEqual(elegido(["4. Consolidado informe final evaluación_puntaje_LP-CVV-003-2026.pdf", "2026-09-10"], ["2. Informe_evaluación_financiera_k_residual_LP_CVV_003_2026.pdf", "2026-09-12"]), "informe_evaluacion: 4. Consolidado informe final evaluación_puntaje_LP-CVV-003-2026.pdf", "[MUT] lo financiero y el cupo son una sola parte: no le gana al consolidado");
+      for (const nombre of ["DESIGNACION DE COMITE EVALUADOR.pdf", "DOCUMENTOS SOPORTE EVALUACION TECNICA_CESIONARIO CONSORCIO.pdf", "4. DESIGNACION DEL EQUIPO ASESOR EVALUADOR PROCESO 0860.pdf", "EVALUACION CESION.pdf", "EVALUACIÓN CONTRATISTA - CE-46-2025.pdf", "EVALUACIÓN MIPYME.pdf",
+        "03. Asistencia Audiencia adjudicacion LIC-16787.pdf", "EVALUACIÓN TÉCNICA DE VIABILIDAD DE LA SUSPENSIÓN AL CTO. 368-2026.pdf", "ANTECEDENTES  PROPONENTES - COMITE JURIDICO EVALUADOR.pdf", "COMITES DE OBRA.pdf"]) assert.strictEqual(elegido(nombre), null, `[MUT] «${nombre}» no es la evaluación de las ofertas`);
+      /* donde ya se elegía bien no cambia nada: el informe y la resolución con su tipo van antes, aunque lo otro sea más nuevo */
+      assert.strictEqual(elegido("RESOLUCION DE ADJUDICACION 77.pdf", ["EVALUACION DEFINITIVA.pdf", "2026-10-20"]), "resolucion_adjudicacion: RESOLUCION DE ADJUDICACION 77.pdf", "[MUT] la resolución con su tipo va antes");
+      assert.strictEqual(elegido("ACTA DE CIERRE LIMITA A MIPYMES.pdf", "RESOL ADJUDICACION SAMC 006.pdf"), "resolucion_adjudicacion: RESOL ADJUDICACION SAMC 006.pdf", "[MUT] y un acta de cierre no tapa la adjudicación");
+      assert.strictEqual(elegido("EVALUACION TECNICA PRELIMINAR (2).pdf", "ACTA AUDIENCIA DE ADJUDICACION.pdf"), "acta: ACTA AUDIENCIA DE ADJUDICACION.pdf", "[MUT] una parte sola va después del acta");
+      assert.strictEqual(elegido("RES DE ADJUDICACION v1.pdf", ["ACTA DE AUD DE ADJUDICACION.pdf", "2026-10-20"]), "resolucion_adjudicacion: RES DE ADJUDICACION v1.pdf", "[MUT] un acta sigue siendo acta aunque nombre la adjudicación");
+      assert.strictEqual(elegido(["EVALUACION ECONOMICA 021-00.pdf", "2026-09-10"], ["EVALUACION CONSOLIDADA FINAL  0934-2026.pdf", "2026-09-25"]), "informe_evaluacion: EVALUACION CONSOLIDADA FINAL  0934-2026.pdf", "[MUT] de dos, el último que cargó la entidad");
+      /* ESCRITO COMO SALGA (27-dic-2026): nombres reales, a una o dos letras de la palabra, abreviados o con la parte cortada */
+      for (const [papel, nombre] of [
+        ["resolucion_adjudicacion", "Resolucion Adjudcacion.pdf"], ["resolucion_adjudicacion", "RESOLUCION DE AJUDICACION LPO-CO-SO-MM-009-2024.pdf"], ["resolucion_adjudicacion", "20. RES DE DJUDICACION.pdf"],
+        ["resolucion_adjudicacion", "RES ADJ.pdf"], ["resolucion_adjudicacion", "RESOL_ADJUD_SAMC-021-2025.pdf"], ["informe_evaluacion", "INFORME DE EVALUCION  DEFINITTIVO ACP-SAMC-2026-08.pdf"], ["informe_evaluacion", "52. INFORME EVALAUCION FINAL -270.pdf"],
+        ["informe_parcial", "2. INFORME EVALUACION JURICA FINAL.pdf"], ["informe_parcial", "3. 01_EVALUACION_FCIERA_LP_008_2024.pdf"], ["informe_parcial", "2.1. EVALUACION HABILITANTES FINAN Y ORG_SAMC-013-2026.pdf"], ["informe_parcial", "EVALUACION PRELIMINAR SAMC-007-2026.pdf"],
+        ["informe_evaluacion", "INFORME DE EVALUACION PRELIMINAR Y FINAL.pdf"],
+      ]) assert.strictEqual(elegido(nombre), `${papel}: ${nombre}`, `[MUT] «${nombre}» es ${papel}`);
+      assert.strictEqual(elegido("INFORME DE EVALUCON.pdf"), "informe_evaluacion: INFORME DE EVALUCON.pdf", "[MUT] dos letras de menos, todavía es la palabra");
+      assert.strictEqual(elegido(["RESOLUCION DE ADJUDICACION 2.pdf", "2026-09-25"], ["RESOLUCION DE ADJUDICACION 1.pdf", "2026-09-10"]), "resolucion_adjudicacion: RESOLUCION DE ADJUDICACION 2.pdf", "[MUT] la más nueva gana, venga en el orden que venga");
+      for (const nombre of ["PLAN DE EVACUACION.pdf", "ADJUNTO 3.pdf", "ORGANIGRAMA.pdf"]) assert.strictEqual(elegido(nombre), null, `[MUT] «${nombre}» no es la evaluación`);
+      assert.strictEqual(elegido(["INFORME DE EVALUACION PRELIMINAR (1).pdf", "2026-09-14"], ["RESOLUCION DE ADJUDICACION  (1).pdf", "2026-09-15"]), "resolucion_adjudicacion: RESOLUCION DE ADJUDICACION  (1).pdf", "[MUT] el preliminar dice a quién le falta corregir, no quién quedó hábil");
+      /* …Y LAS FECHAS: cierre el 1-sep, adjudicado el 20-sep */
+      const conFechas = (...nombres) => { const d = Ev.elegirDocumento(nombres.map((x) => clas(...x)), { cierre: "2026-09-01", adjudicado: "2026-09-20" }); return d ? `${d.papel}: ${d.nombre}` : null; };
+      assert.strictEqual(conFechas(["ACTA DE APERTURA LP-006-2026.pdf", "2026-08-20"]), null, "[MUT] lo cargado antes del cierre no puede decir quién quedó hábil");
+      assert.strictEqual(conFechas(["14. ANALISIS DE VULNERABILIDAD Y EVALUACION DE RIESGOS.pdf", "2026-08-24"], ["RES ADJ.pdf", "2026-09-20"]), "resolucion_adjudicacion: RES ADJ.pdf", "[MUT] ni taparle el sitio a lo que sí");
+      assert.strictEqual(conFechas(["INFORME DE EVALUACION FINAL.pdf", "2026-09-01"]), "informe_evaluacion: INFORME DE EVALUACION FINAL.pdf", "[MUT] el mismo día del cierre ya cuenta");
+      assert.strictEqual(conFechas(["RESOLUCION DE ADJUDICACION.pdf", "2026-09-20"], ["INFORME DE EVALUACION CESION DEL CONTRATO.pdf", "2026-12-15"]), "resolucion_adjudicacion: RESOLUCION DE ADJUDICACION.pdf", "[MUT] lo que llega meses después es de otra cosa: no le gana a lo cargado a tiempo");
+      assert.strictEqual(conFechas(["RESOLUCION DE ADJUDICACION 12.pdf", "2026-09-30"], ["RESOLUCION DE ADJUDICACION 13.pdf", "2026-10-01"]), "resolucion_adjudicacion: RESOLUCION DE ADJUDICACION 12.pdf", "[MUT] a los diez días todavía es a tiempo; a los once, ya no");
+      assert.strictEqual(conFechas(["RESOLUCION DE ADJUDICACION.pdf", "2026-12-01"]), "resolucion_adjudicacion: RESOLUCION DE ADJUDICACION.pdf", "[MUT] y si es lo único que hay, se lee: hay quien publica tarde");
+      assert.strictEqual(conFechas(["evaluacion_ORTIZ _3.pdf", "2026-12-22"]), null, "[MUT] una «evaluación» suelta meses después no se lee");
+      for (const nombre of ["INFORME FINAL.pdf", "CONSOLIDADO DEFINITIVO_0001.pdf", "Informe de selección.pdf", "17- INFORME SELECCIÓN SAMC-VLL-CNPB-0003-2025.pdf"]) {
+        assert.strictEqual(conFechas([nombre, "2026-09-20"]), `informe_evaluacion: ${nombre}`, `[MUT] «${nombre}» entre el cierre y la adjudicación es la evaluación`);
+        assert.strictEqual(conFechas([nombre, "2026-12-20"]), null, `[MUT] «${nombre}» meses después es el de la interventoría`);
+        assert.strictEqual(elegido([nombre, "2026-09-20"]), null, `[MUT] y sin saber cuándo se adjudicó, no se adivina: «${nombre}»`);
+      }
+      for (const nombre of ["RESOLUCION 2749.pdf", "RES_08~1.PDF", "RESOLU~1.PDF", "Res_1916_2025.pdf"]) {
+        assert.strictEqual(conFechas([nombre, "2026-09-20"], ["EVALUACION FINANCIERA FINAL.pdf", "2026-09-15"]), `resolucion_adjudicacion: ${nombre}`, `[MUT] «${nombre}», cargada el día de la adjudicación, es la de adjudicar`);
+        for (const [dia, vale] of [["2026-09-10", false], ["2026-09-18", false], ["2026-09-19", true], ["2026-09-22", true]]) assert.strictEqual(!!conFechas([nombre, dia]), vale, `[MUT] «${nombre}», cargada el ${dia} y adjudicado el 20: ${vale ? "es esa" : "es otra"}`);
+        assert.strictEqual(Ev.elegirDocumento([clas(nombre, "2026-09-20")], { cierre: "2026-09-01T10:00:00.000", adjudicado: "2026-09-20T16:40:00.000" }).papel, "resolucion_adjudicacion", "[MUT] con la hora puesta, los mismos días");
+        assert.strictEqual(conFechas([nombre, "2026-09-23"]), null, `[MUT] «${nombre}» tres días después, tampoco se adivina`);
+        assert.strictEqual(elegido([nombre, "2026-09-20"]), null, `[MUT] ni sin saber cuándo se adjudicó: «${nombre}»`);
+      }
+      assert.strictEqual(conFechas(["RESOLUCION 2749.pdf", "2026-09-20"], ["ACTA DE AUDIENCIA DE ADJUDICACION.pdf", "2026-09-20"]), "acta: ACTA DE AUDIENCIA DE ADJUDICACION.pdf", "[MUT] lo que dice qué es va antes que lo reconocido por el día");
+      for (const nombre of ["RESOLUCION DE APROBACION DE POLIZA.pdf", "RESOLUCIÓN DELEGACION 0704 DE 2026.pdf", "RESOLUCION 288 DEL CAMBIO DE COMITE EVALUADOR .pdf", "Resolución designa supervisor Obra (1).pdf", "12. RESOLUCIÓN 996-2025 SUSPENSIÓN-PROCESO No.MCSAMC007-2025.pdf",
+        "RESOLUCION N°0647 DEL 26 OCTUBRE 2026 PERTURA SAMC-014-2026.pdf", "44- Resolucion Declara Desierto Lote 3  -  FLO-INFRA-LP-003-2024.pdf", "RESOLUCION 0533 Por medio de la cual se revoca el acto 1190.pdf", "RES CIVIL TARKUS 25001049.pdf", "INFORME DE SUPERVISION.pdf"])
+        assert.strictEqual(conFechas([nombre, "2026-09-20"]), null, `[MUT] «${nombre}» dice que es otra cosa`);
     }
     /* LA VENTANA DE LA ENTIDAD LEE PRIMERO LO QUE CUENTA PARA EL PRECIO (28-oct-2026): licitación o menor cuantía con 3 o
        más ofertas, y dentro lo más reciente; el resto después, sin esconderlo. Se ejecuta la función REAL de app.js */
@@ -7700,14 +7770,18 @@ async function main() {
     const iRT = plSrc.indexOf("const pesoDeImagen = "), fRT = plSrc.indexOf("\n  window.__pliegoOcrPdf = async", iRT);
     const MAX_BYTES_TANDA_REAL = new Function(`return ${plSrc.match(/const MAX_BYTES_TANDA = ([^;]+);/)[1]};`)();
     const tandaReal = (rasterizarPagina) => new Function("rasterizarPagina", "MAX_PAGINAS_OCR", "MAX_BYTES_TANDA", `${plSrc.slice(iRT, fRT)}\nreturn rasterizarTanda;`)(rasterizarPagina, 5, MAX_BYTES_TANDA_REAL);
+    /* las esperas de 30 y 90 s se PIDEN y se anotan, no se viven: con el reloj de verdad este bloque tardaba 129 s
+       (dos minutos parados por vuelta) y las exigía sin mirarlas (26-dic-2026) */
+    const esperasPedidas = [];
+    const relojAnotado = (fn, ms) => { if (ms >= 1000) esperasPedidas.push(ms); return setTimeout(fn, ms >= 1000 ? 0 : ms); };
     const ocrReal = (total, { sinRaster = [], porTanda }) => {
       const win = { Glosario: { errorDelServidor: (c) => (c && c.error) || "", fraseDeFallo: () => "frase" } };
       const rasterizarPagina = async (_doc, n) => (sinRaster.includes(n) ? null : { base64: "x", mime: "image/jpeg" });
-      new Function("window", "cargarPdfJs", "rasterizarPagina", "rasterizarTanda", "pedir", "MAX_PAGINAS_OCR", "renumerarMarcadores", "tandaOcrConEsperas", "paginasDeTanda", "MSG_401", fuenteOcr)(win,
+      new Function("window", "cargarPdfJs", "rasterizarPagina", "rasterizarTanda", "pedir", "MAX_PAGINAS_OCR", "renumerarMarcadores", "tandaOcrConEsperas", "paginasDeTanda", "MSG_401", "setTimeout", fuenteOcr)(win,
         async () => ({ getDocument: () => ({ promise: Promise.resolve({ numPages: total, destroy: async () => {} }) }) }),
         rasterizarPagina, tandaReal(rasterizarPagina),
         async (_ruta, cuerpo) => ({ estado: 200, cuerpo: porTanda((cuerpo.imagenes_base64 || []).length) }),
-        5, renumerarMarcadores, tandaOcrConEsperas, paginasDeTanda, "sesión");
+        5, renumerarMarcadores, tandaOcrConEsperas, paginasDeTanda, "sesión", relojAnotado);
       return win.__pliegoOcrPdf(new Uint8Array(4), () => {});
     };
     const marca = (n, malas = []) => Array.from({ length: n }, (_, i) => (malas.includes(i + 1) ? null : `\f${i + 1}\nTexto de la página ${i + 1} del presupuesto oficial con ítems y cantidades`)).filter(Boolean).join("\n");
@@ -7728,8 +7802,10 @@ async function main() {
     assert.deepStrictEqual([desorden.fallos, desorden.paginas_leidas], [[1, 2], 3], `las páginas sin leer salen ordenadas y sin repetirse (MUTACIÓN O8): ${JSON.stringify(desorden.fallos)}`);
     const recortada = await ocrReal(5, { porTanda: (n) => ({ ok: true, texto_ocr: marca(3), ocr: { fallos: [], truncado: true, saturado: false } }) });
     assert.deepStrictEqual([recortada.fallos, recortada.paginas_leidas], [[4, 5], 3], "una tanda recortada por el servidor deja las últimas sin leer aunque `fallos` venga vacío");
+    assert.deepStrictEqual(esperasPedidas, [], "sin saturación no se espera nada");
     const sat = await ocrReal(3, { porTanda: () => ({ ok: true, texto_ocr: marca(1), ocr: { fallos: [{ pagina: 2, saturado: true }], saturado: true } }) }).then((r) => r, (e) => ({ error: String(e) }));
     assert.ok(sat.saturado === true, `la saturación sigue su camino de siempre (esperar y dejar para después), no el de lo parcial: ${JSON.stringify(sat)}`);
+    assert.deepStrictEqual(esperasPedidas, [30000, 90000], "la lectura real espera 30 s y luego 90 s antes de dejar el documento para después");
 
     // (3) leerDocumentos: el bloque REAL que decide qué se guarda tras el OCR
     const iB = appSrc.indexOf("if (Array.isArray(ocr.fallos) && ocr.fallos.length) {"), marcaFin = 'sinTexto = Array.isArray(ocr.sin_texto) ? ocr.sin_texto.length : 0;', fB = appSrc.indexOf(marcaFin, iB);
@@ -9651,7 +9727,7 @@ async function main() {
   bqSiguientePaso: { if (!corre("unidad siguiente paso según la etapa")) break bqSiguientePaso;
     const Gs = require("../lib/guia_proceso.js");
     const Xs = require("../public/expediente.js");
-    const SMs = require("../lib/perfiles.js").SMMLV;
+    const SMs = SM_2026;
     const HOY_S = "2026-10-28", AHORA_S = Date.parse("2026-10-28T15:00:00Z"); // 10 a. m. en Colombia
     const filaS = (cierre, extra = {}) => ({ id_del_proceso: "CO1.REQ.SIGUIENTE", nombre_del_procedimiento: "MEJORAMIENTO DE VIA TERCIARIA",
       modalidad_de_contratacion: "Licitación pública Obra Publica", tipo_de_contrato: "Obra", precio_base: String(300 * SMs), departamento_entidad: "Tolima",
@@ -11627,7 +11703,7 @@ async function main() {
       const pedidas = [], fetchAntes = globalThis.fetch;
       globalThis.fetch = async (u) => {
         const url = new URL(String(u));
-        if (!/dmgg-8hin/.test(url.pathname)) return { ok: true, status: 200, json: async () => [{ id_del_portafolio: "CO1.BDOS.450450" }] };
+        if (!/dmgg-8hin/.test(url.pathname)) return { ok: true, status: 200, json: async () => [{ id_del_portafolio: "CO1.BDOS.450450", fecha_de_publicacion_del: "2026-10-01T00:00:00.000" }] };
         const desde = Number(url.searchParams.get("$offset") || 0), orden = url.searchParams.get("$order");
         pedidas.push({ desde: url.searchParams.get("$offset"), orden, limite: url.searchParams.get("$limit") });
         const fila = (i) => (i === total - 1 ? { ...doc(i), nombre_archivo: "ADENDA No 3.pdf", fecha_carga: "2026-11-10T10:00:00.000" } : doc(i));
@@ -11639,6 +11715,7 @@ async function main() {
     {
       const { ci, pedidas } = await conFetch(450, () => DocsP.consultarIndice(null, "CO1.BDOS.450450"));
       assert.ok(ci.ok && ci.indice.resumen.publicados === 450 && !("cortado" in ci.indice), `el índice vio los 450 archivos publicados y no se dice cortado → ${ci.ok && JSON.stringify(ci.indice.resumen)} · ${ci.motivo || ""}`);
+      assert.strictEqual(ci.indice.archivos.length, 150, "y guarda los 150 que se enseñan: verlos todos se pide aparte (`sinTope`)");
       assert.deepStrictEqual(pedidas, [{ desde: null, orden: "fecha_carga,id_documento", limite: "400" }, { desde: null, orden: "fecha_carga DESC,id_documento DESC", limite: "400" }],
         "la primera página sin `$offset` y con el orden de desempate; después la cola, del más nuevo al más viejo");
       const adenda = ci.indice.archivos.find((a) => a.id_documento === "449");
@@ -11652,6 +11729,77 @@ async function main() {
       assert.ok(ci.ok && ci.indice.cortado === true && ci.indice.resumen.publicados === 2400 && ci.indice.resumen.adendas === 1 && pedidas.length === 6 && pedidas[2].desde === "400" && pedidas[5].desde === "1600",
         `con 5.000 archivos el índice viaja con «cortado», y aun así trae la adenda más nueva → ${ci.ok && JSON.stringify(ci.indice.resumen)} · ${pedidas.length} consultas`);
     }
+    /* LOS ARCHIVOS REPARTIDOS POR AÑO (27-dic-2026): datos.gov.co pasó los de 2025 a otro conjunto y la aplicación decía
+       «La entidad no publicó…» de procesos con su resolución publicada. Por la función real y por la operación real. */
+    {
+      const { ARCHIVOS: AR, OFERTAS: OF, vivoDesde, conjuntosDeArchivos } = require("../lib/conjuntos_por_anio.js");
+      const de25 = AR.por_anio[2025];
+      for (const [fechas, esperados, porque] of [
+        [["2026-10-02T08:00:00.000"], [AR.vivo], "un proceso de este semestre: una sola consulta, como siempre"],
+        [["2026-03-05T15:16:44.955"], [de25, AR.vivo], "publicado en marzo: sus estudios previos se subieron el año anterior"],
+        [["2026-10-02", null, "2025-08-01"], [de25, AR.vivo], "manda la fecha más vieja"],
+        [["2024-06-01"], [AR.por_anio[2024], de25, AR.vivo], "de 2024 en adelante, y siempre el vivo"],
+        [["2025-05-01"], [de25, AR.vivo], "120 días antes todavía es 2025"],
+        [["2025-04-30"], [AR.por_anio[2024], de25, AR.vivo], "120 días antes ya es 2024"],
+        [[null, "", "sin_fecha", undefined], [...Object.values(AR.por_anio), AR.vivo], "sin una fecha legible se pregunta a todos"],
+      ]) assert.deepStrictEqual(conjuntosDeArchivos(fechas), esperados, `${porque} → ${conjuntosDeArchivos(fechas)}`);
+      for (const C of [AR, OF]) {
+        const anios = Object.keys(C.por_anio).map(Number);
+        assert.ok(anios[0] === 2022 && anios.every((a, i) => !i || a === anios[i - 1] + 1) && !Object.values(C.por_anio).includes(C.vivo) && vivoDesde(C) === anios[anios.length - 1] + 1, `los años van seguidos desde 2022 y el vivo empieza en el siguiente → ${anios}`);
+      }
+      const de = (id, nombre, fecha) => ({ ...doc(id), nombre_archivo: nombre, fecha_carga: fecha, url_descarga_documento: { url: `https://community.secop.gov.co/x?DocumentId=${id}` } });
+      const EN = { [de25]: [de(1, "PLIEGO DEFINITIVO.pdf", "2025-08-20T10:00:00.000"), de(2, "RESOLUCION DE ADJUDICACION LP-001-2025.pdf", "2025-10-15T10:00:00.000")],
+        [AR.vivo]: [de(2, "RESOLUCION DE ADJUDICACION LP-001-2025.pdf", "2025-10-15T10:00:00.000"), de(3, "ANEXO 7.pdf", "2026-02-01T10:00:00.000")] };
+      const conAnios = async (publicado, fn, { cae = null, portafolio = "CO1.BDOS.881001", fechas = {} } = {}) => {
+        const pedidos = [], antes = globalThis.fetch;
+        globalThis.fetch = async (u, op) => {
+          const id = (String(u).match(/resource\/([a-z0-9-]+)\.json/) || [])[1];
+          if (!id) return antes(u, op);
+          // como datos.gov.co: solo devuelve las columnas que se le piden
+          if (id === "p6dx-8zbt") { const pide = new URL(String(u)).searchParams.get("$select").split(","), f = { id_del_portafolio: portafolio, fecha_de_publicacion_del: publicado, ...fechas }; return { ok: true, status: 200, json: async () => [Object.fromEntries(Object.entries(f).filter(([k, v]) => v && pide.includes(k)))] }; }
+          pedidos.push(id);
+          if (id === cae) return { ok: false, status: 400, headers: { get: () => null }, text: async () => "fuera de servicio", json: async () => ({}) };
+          return { ok: true, status: 200, json: async () => EN[id] || [] };
+        };
+        try { return { r: await fn(), pedidos }; } finally { globalThis.fetch = antes; }
+      };
+      const consulta = () => DocsP.consultarIndice(null, "CO1.REQ.881001", { sinCorpus: true });
+      const viejo = await conAnios("2025-08-20T09:00:00.000", consulta);
+      assert.deepStrictEqual(viejo.pedidos, [de25, AR.vivo], "se pregunta a los dos conjuntos donde puede haber archivos suyos");
+      assert.deepStrictEqual(viejo.r.indice.archivos.map((a) => a.id_documento).sort(), ["1", "2", "3"], "los del año viejo y los nuevos, y el que está en los dos cuenta una vez");
+      assert.strictEqual(viejo.r.indice.resumen.publicados, 3, "[MUT] y así se cuentan los publicados");
+      assert.strictEqual(viejo.r.indice.fuente, `${de25} y ${AR.vivo}`, "el índice dice de qué conjuntos salió");
+      const sinLlave = await conAnios("2025-08-20T09:00:00.000", consulta, { portafolio: null });
+      assert.ok(sinLlave.r.ok && sinLlave.r.indice.archivos.length === 0 && sinLlave.pedidos.length === 0 && /sin|no publica/.test(sinLlave.r.indice.motivo), JSON.stringify(sinLlave.r));
+      // los de 2022 en adelante se consultan: ningún texto de la aplicación dice que «anterior a 2025» no tiene archivos
+      const textos = (dir) => fs.readdirSync(path.join(__dirname, "..", dir), { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? (x.name === "vendor" ? [] : textos(`${dir}/${x.name}`)) : /\.(js|html)$/.test(x.name) ? [`${dir}/${x.name}`] : []));
+      const todos = ["lib", "api", "public"].flatMap(textos);
+      assert.deepStrictEqual([todos.length > 150, todos.filter((x) => /anterior(es)? a 2025/.test(fs.readFileSync(path.join(__dirname, "..", x), "utf8")))], [true, []], "nadie manda a cargar el pliego a mano porque el proceso sea «anterior a 2025»");
+      const caido = await conAnios("2025-08-20T09:00:00.000", consulta, { cae: de25 });
+      assert.ok(caido.r.ok === false && caido.r.motivo && !caido.r.indice, "si uno no responde no hay índice a medias: el guardado se queda como estaba");
+      const reciente = await conAnios("2026-10-01T09:00:00.000", consulta);
+      assert.deepStrictEqual(reciente.pedidos, [AR.vivo], "un proceso reciente no gasta una consulta de más");
+      const ev = await conAnios("2025-08-20T09:00:00.000", () => invocar(require("../api/pliego.js"), "/api/pliego?op=evaluacion&documento=1&id_proceso=CO1.REQ.881001", CAB_TOKEN));
+      assert.ok(ev.r.status === 200 && ev.r.cuerpo.documento && /RESOLUCION DE ADJUDICACION/.test(JSON.stringify(ev.r.cuerpo.documento)), `la resolución que está en el conjunto de 2025 se encuentra → ${JSON.stringify(ev.r.cuerpo).slice(0, 240)}`);
+      /* UN PROCESO ADJUDICADO CON MÁS DE 150 ARCHIVOS (27-dic-2026): el tope del índice se llevaba justo el acto más nuevo. Por la operación
+         real: se ve entero, y a la regla le llegan el cierre (lo de antes no cuenta) y el día de la adjudicación (la resolución sin apellido) */
+      {
+        const fechas = { fecha_de_recepcion_de: "2025-09-10T10:00:00.000", fecha_adjudicacion: "2025-10-15T16:20:00.000" };
+        const pedirCon = async (viejos, nuevos) => { const antes = { ...EN }; EN[de25] = viejos; EN[AR.vivo] = nuevos;
+          try { return (await conAnios("2025-08-20T09:00:00.000", () => invocar(require("../api/pliego.js"), "/api/pliego?op=evaluacion&documento=1&id_proceso=CO1.REQ.881001", CAB_TOKEN), { fechas })).r.cuerpo; } finally { Object.assign(EN, antes); } };
+        const ofertas = Array.from({ length: 200 }, (_, i) => de(100 + i, `DOCUMENTO DE OFERTA ${i}.pdf`, "2025-09-10T19:00:00.000")), apertura = de(90, "ACTA DE APERTURA LP-001-2025.pdf", "2025-08-25T19:00:00.000");
+        const grande = await pedirCon([apertura, ...ofertas, de(400, "RES 2749.pdf", "2025-10-14T19:00:00.000")], []);
+        assert.deepStrictEqual([grande.documento && grande.documento.nombre, grande.documento && grande.documento.papel, grande.documento && grande.documento.fecha_carga], ["RES 2749.pdf", "resolucion_adjudicacion", "2025-10-15"],
+          `[MUT] con 202 archivos, la resolución del día de la adjudicación → ${JSON.stringify(grande).slice(0, 260)}`);
+        const nada = await pedirCon([apertura, ...ofertas], []);
+        assert.ok(nada.documento === null && /no se reconoce/.test(nada.motivo) && /búsquelo en SECOP II/.test(nada.motivo), `[MUT] un acta de apertura no es la evaluación → ${JSON.stringify(nada).slice(0, 260)}`);
+        const soloZip = await pedirCon([{ ...de(1, "EVALUACION.zip", "2025-10-01T19:00:00.000"), extensi_n: "zip" }], []);
+        assert.ok(soloZip.documento === null && /no trae ningún PDF/.test(soloZip.motivo), `sin un solo PDF se dice eso → ${soloZip.motivo}`);
+        const vacio = await pedirCon([], []);
+        assert.ok(vacio.documento === null && /todavía no publica archivos/.test(vacio.motivo), `y sin archivos, eso → ${vacio.motivo}`);
+      }
+      assert.ok(require("../lib/ofertas_propias.js").frasesOfertasPropias({ ok: true, ofertas: [], tablero: [] }).some((t) => t.includes(`registradas desde ${vivoDesde(OF)}`)), "y de las ofertas propias, que solo se le piden al vivo, se dice desde cuándo hay");
+    }
     // la evaluación de un proceso con el índice cortado no afirma que la entidad «no publicó»
     {
       const EvH = require("../lib/handlers/pliego/evaluacion.js"), consultarAntes = DocsP.consultarIndice;
@@ -11664,7 +11812,7 @@ async function main() {
           `con el índice cortado no se afirma que la entidad no publicó la evaluación → ${JSON.stringify(cortadoR.cuerpo).slice(0, 260)}`);
         DocsP.consultarIndice = indiceDe(false);
         const enteroR = await pedirDocumento();
-        assert.ok(enteroR.status === 200 && enteroR.cuerpo.documento === null && /no publicó informe de evaluación/.test(enteroR.cuerpo.motivo) && !("indice_cortado" in enteroR.cuerpo), "con el índice entero sí se dice, como siempre");
+        assert.ok(enteroR.status === 200 && enteroR.cuerpo.documento === null && enteroR.cuerpo.ok === true && /no se reconoce el informe de evaluación/.test(enteroR.cuerpo.motivo) && !/no publicó/.test(enteroR.cuerpo.motivo) && !("indice_cortado" in enteroR.cuerpo), "con el índice entero sí se dice, como siempre");
       } finally { DocsP.consultarIndice = consultarAntes; }
     }
     console.log("· unidad índice de archivos por páginas: una consulta en el proceso de siempre, la cola aclara la página justa llena, el medio se cruza con la cola, "
@@ -11898,6 +12046,14 @@ async function main() {
     assert.strictEqual(R.clausulasEnReparto({ clausulas: c40, regla: { posibles: { ambos: true, solo_dueno: false, solo_socio: false } }, suya: 60, nombres: n })[0].estado, "cumple", "60/40 con los dos aportando: cumple");
     const dep = R.clausulasEnReparto({ clausulas: c40, regla: { posibles: { ambos: true, solo_dueno: true, solo_socio: false } }, suya: 92, nombres: n })[0];
     assert.ok(dep.estado === "depende" && /la aporta solo Helder/.test(dep.frase), `92/8: depende de quién aporte, y lo dice → ${dep.frase}`);
+    /* las frases enteras (28-dic-2026: dañadas a propósito, ninguna prueba lo notaba): quién tiene que aportar la experiencia, con su
+       nombre; y las dos partes, solo donde la cláusula mira a quien la aporta */
+    const frase = (forma, porcentaje, posibles, suya) => R.clausulasEnReparto({ clausulas: [{ forma, porcentaje }], regla: { posibles: { ambos: true, solo_dueno: true, solo_socio: true, ...posibles } }, suya, nombres: n })[0].frase;
+    assert.deepStrictEqual([frase("aporta_experiencia", 40, {}, 92), frase("aporta_experiencia", 40, {}, 8), frase("unico_aportante", 95, {}, 92)].map((t) => t.split(":")[0]),
+      ["Con 92/8 cumple solo si la experiencia la aporta solo Helder", "Con 8/92 cumple solo si la experiencia la aporta solo Génesis", "Con 92/8 cumple solo si la experiencia la aportan los dos"], "quién la aporta");
+    const soloLosDos = { solo_dueno: false, solo_socio: false }, partes = " (Helder tendría el 80 % y Génesis el 20 %). Así la oferta queda no habilitada.";
+    assert.deepStrictEqual([["aporta_experiencia", 40, soloLosDos, 80], ["mayor_experiencia", 40, soloLosDos, 80], ["unico_aportante", 95, { ambos: false }, 92], ["cada_integrante", 40, soloLosDos, 80]].map((x) => { const t = frase(...x); return [/no cumple/.test(t), t.endsWith(partes.replace("80", x[3]).replace("20", 100 - x[3]))]; }),
+      [[true, true], [true, true], [true, true], [true, false]], "«no cumple» dice las dos partes cuando la cláusula es de quien aporta la experiencia");
     assert.deepStrictEqual(R.clausulasEnReparto({ clausulas: [{ forma: "otro" }], suya: 50 }), [], "una cláusula que no se sabe aplicar no se juzga (va como aviso con su cita, como siempre)");
     assert.deepStrictEqual(R.clausulasEnReparto({ clausulas: c40, suya: 100 }), [], "con un solo integrante no hay reparto que juzgar");
     const txt = "\f27\n4.2.2.2 EXPERIENCIA HABILITANTE\nEn caso de proponentes plurales, el (los) integrante(s) que acredite(n) la experiencia debe(n) contar con una participación mínima del cuarenta (40)% en la estructura plural.\n";
@@ -12849,7 +13005,7 @@ async function main() {
        M) y B al 20 % (CO 1.100 M, liquidez indeterminada, 9.000 M, 6
        profesionales, sin SCE). La Guía publica 15.250 M + 2.090 M = 17.340 M. */
     {
-      const { SMMLV } = require("../lib/perfiles.js");
+      const SMMLV = require("../lib/salario_minimo.js").smmlvHoy();
       const A = { id: "guia_A", ingresoOp: 11e9, liquidez: 1.5, expSeg72SMMLV: 70e9 / SMMLV, profesionales: 18, sce: [{ obra: true, v: 6.2e9, pct: 100 }] };
       const B = { id: "guia_B", ingresoOp: 1.1e9, liquidez: Infinity, expSeg72SMMLV: 9e9 / SMMLV, profesionales: 6, sce: [] };
       const AB = { integrantes: [{ perfil: A, participacion: 0.8 }, { perfil: B, participacion: 0.2 }] };
@@ -12874,7 +13030,7 @@ async function main() {
          real (12.000) abría, y uno de 10.000 al 10 % la inflaba. MUTACIÓN:
          volviendo a medir E con `expSMMLV`, estas dos líneas fallan. */
       const sinSeg = { id: "guia_sinseg", ingresoOp: 5e9, liquidez: 2, expSMMLV: 2500, profesionales: 1, sce: [] };
-      assert.strictEqual(capacidad.crp(sinSeg, 1500 * require("../lib/perfiles.js").SMMLV), null, "sin el total del segmento 72 la K es «sin dato», no una cifra con el mayor contrato");
+      assert.strictEqual(capacidad.crp(sinSeg, 1500 * require("../lib/salario_minimo.js").smmlvHoy()), null, "sin el total del segmento 72 la K es «sin dato», no una cifra con el mayor contrato");
       assert.deepStrictEqual(capacidad.faltantesK(sinSeg), ["experiencia_segmento72"], "y se nombra lo que falta");
       assert.strictEqual(capacidad.detalleCrp(PERFILES.helder, 1e9).experiencia_fuente, "segmento_72");
       // la liquidez INDETERMINADA es un dato: no se nombra como ausente
@@ -13632,7 +13788,7 @@ async function main() {
     const { p2K } = require("../lib/puertas.js");
     const { crp, calcCRPC, plazoMesesDe } = require("../lib/capacidad.js");
     const { TOPE_ANTICIPO_SUMA } = require("../lib/apu_pliego.js");
-    const { SMMLV } = perfilesMod;
+    const SMMLV = require("../lib/salario_minimo.js").smmlvHoy();
     const PERFIL = "helder", perfilH = PERFILES.helder;
     const filaB3 = (n, extra) => enriquecer({
       _k: "cerradura-cascada-" + n, id_del_proceso: "CO1.REQ.CASCADA." + n,
@@ -13797,7 +13953,13 @@ async function main() {
     }
 
     // 6 · el techo legal se LLAMA, no se copia: se mide en el borde exacto de TOPE_ANTICIPO_SUMA
-    const cuantiaBorde = Math.floor(crp(perfilH, CUANTIA_BANDA) / (1 - TOPE_ANTICIPO_SUMA));
+    /* El borde se BUSCA con la función real (26-dic-2026): se despejaba con la K de 6.000 M, y la capacidad baja
+       a saltos cuando sube el presupuesto. El salto se mueve con el salario mínimo de cada año: con el de 2027
+       caía entre los 6.000 M y el borde, y la cuenta daba un presupuesto que ya no cabía. */
+    const cabeConElTope = (x) => calcCRPC(x, 100 * TOPE_ANTICIPO_SUMA, plazoMesesDe(licBanda)) <= crp(perfilH, x);
+    let cuantiaBorde = CUANTIA_BANDA, afuera = CUANTIA_IMPOSIBLE;
+    assert.ok(cabeConElTope(cuantiaBorde) && !cabeConElTope(afuera), "premisa: el borde está entre los dos");
+    while (afuera - cuantiaBorde > 1) { const m = Math.floor((cuantiaBorde + afuera) / 2); if (cabeConElTope(m)) cuantiaBorde = m; else afuera = m; }
     assert.strictEqual(evaluarRup(filaB3("borde", { precio_base: String(cuantiaBorde) }), PERFIL).dentro_de_k, true, "en el borde del techo legal todavía pasa");
     assert.strictEqual(evaluarRup(filaB3("pasado", { precio_base: String(Math.ceil(cuantiaBorde * 1.02)) }), PERFIL).dentro_de_k, false, "un 2 % por encima ya no cabe ni con el techo legal");
     console.log(`· unidad anticipo en la cascada: banda ${(CUANTIA_BANDA / 1e6).toFixed(0)} M pasa con aviso (CRPC ${Math.round(banda.crpc_cop / 1e6)} M > K ${Math.round(kBanda / 1e6)} M) `
@@ -15093,7 +15255,7 @@ async function main() {
      ejecutan las funciones reales; cada caso falla contra su mutación (medido). */
   bqReparto: { if (!corre("unidad reparto recomendado")) break bqReparto;
     const R = require("../lib/reparto.js");
-    const { PERFILES: PR2, SMMLV: SM2 } = require("../lib/perfiles.js");
+    const { PERFILES: PR2 } = require("../lib/perfiles.js"); const SM2 = SM_2026;
     // (1) la regla de experiencia, en sus cuatro salidas
     const grande = { expSeg72MayoresSMMLV: [5000, 4000] }, nada = { expSeg72MayoresSMMLV: [10] };
     assert.strictEqual(R.reglaExperiencia({ dueno: grande, socio: grande, presupuestoSMMLV: 5000, tipoContrato: "Obra" }).estado, "sin_limite", "los dos aportan: ningún tope de participación");
@@ -15121,9 +15283,9 @@ async function main() {
     // (2) la frontera con la experiencia: si la socia no llega al 5 %, el dueño se queda con el 90 % y NO más
     {
       const pequena = { ...PR2.prodiac, id: "prueba_pequena", expSeg72MayoresSMMLV: [5] };
-      const f = R.fronteraReparto({ dueno: PR2.helder, socio: pequena, presupuestoCOP: 1000 * SM2, crpc: 1 * SM2, tipoContrato: "Obra" });
+      const f = R.fronteraReparto({ dueno: PR2.helder, socio: pequena, presupuestoCOP: 1000 * SM2, salarios: SALARIOS_2026, crpc: 1 * SM2, tipoContrato: "Obra" });
       assert.strictEqual(f.suya_maxima, 99, "con la K holgada y la socia sin experiencia que aportar… el dueño SÍ puede quedarse con 99: quien no aporta no pasa del 10 %");
-      const g = R.fronteraReparto({ dueno: { ...PR2.helder, expSeg72MayoresSMMLV: [5] }, socio: PR2.prodiac, presupuestoCOP: 1000 * SM2, crpc: 1 * SM2, tipoContrato: "Obra" });
+      const g = R.fronteraReparto({ dueno: { ...PR2.helder, expSeg72MayoresSMMLV: [5] }, socio: PR2.prodiac, presupuestoCOP: 1000 * SM2, salarios: SALARIOS_2026, crpc: 1 * SM2, tipoContrato: "Obra" });
       assert.strictEqual(g.suya_maxima, 10, "si es el DUEÑO quien no aporta experiencia, no puede pasar del 10 %");
       assert.ok(/regla de experiencia/.test(g.frase) && /A 11\/89/.test(g.frase), `y la frase dice dónde se rompe: «${g.frase}»`);
       assert.ok(g.avisos.some((a) => /porcentaje mínimo de participación/.test(a)) && g.avisos.some((a) => /códigos que pide/.test(a)),
@@ -15176,27 +15338,27 @@ async function main() {
       const SPr = require("../lib/socio_por_proceso.js");
       const P4 = 4000 * SM2;
       // a · el reparto se recomienda con la CARGA REAL: un anticipo que el proceso no publica solo da un aviso
-      const conA = R.fronteraReparto({ dueno: PR2.helder, socio: PR2.genesis, presupuestoCOP: 5500 * SM2, crpc: 5500 * SM2, crpcMinimo: 2750 * SM2, tipoContrato: "Obra" });
+      const conA = R.fronteraReparto({ dueno: PR2.helder, socio: PR2.genesis, presupuestoCOP: 5500 * SM2, salarios: SALARIOS_2026, crpc: 5500 * SM2, crpcMinimo: 2750 * SM2, tipoContrato: "Obra" });
       assert.strictEqual(conA.suya_maxima, 58, "con la carga real (sin anticipo supuesto): 58/42, no el 99/1 de la carga con anticipo");
       assert.ok(conA.avisos.some((a) => /no publica si hay anticipo/.test(a) && /hasta el 99 %/.test(a)), "…y el anticipo posible va como aviso, con su cifra");
       // b · la K no es monótona: Helder + PICS ante 4.000 salarios alcanza a 80/20 pero NO de 49 a 60 %, y se dice
-      const hueco = R.fronteraReparto({ dueno: PR2.helder, socio: PR2.pics, presupuestoCOP: P4, crpc: P4, tipoContrato: "Obra" });
+      const hueco = R.fronteraReparto({ dueno: PR2.helder, socio: PR2.pics, presupuestoCOP: P4, salarios: SALARIOS_2026, crpc: P4, tipoContrato: "Obra" });
       assert.strictEqual(hueco.suya_maxima, 80);
       assert.ok(hueco.avisos.some((a) => /49 a 60 %/.test(a)), `el hueco del 50/50 se nombra: ${JSON.stringify(hueco.avisos)}`);
       // c · …y la lista NO retira el proceso por el hueco: la capacidad se juzga en CUALQUIER reparto
       const plural = require("../lib/perfiles.js").derivarPlural([{ perfil: PR2.helder, perfilId: "helder", participacion: 0.5 }, { perfil: PR2.pics, perfilId: "pics", participacion: 0.5 }]);
-      const filaH = { precio_base: String(P4), cuantia_cop: P4, duracion: "6", unidad_de_duracion: "Meses", descripci_n_del_procedimiento: "No se pagará anticipo.", tipo_de_contrato: "Obra" };
+      const filaH = { fecha_de_publicacion_del: "2026-09-01T10:00:00.000", precio_base: String(P4), cuantia_cop: P4, duracion: "6", unidad_de_duracion: "Meses", descripci_n_del_procedimiento: "No se pagará anticipo.", tipo_de_contrato: "Obra" };
       assert.deepStrictEqual(SPr.carenciasConReparto(filaH, { dentro_de_k: false }, {}, plural), [], "al 50/50 no alcanza, a 80/20 sí: la capacidad NO es una carencia");
       assert.deepStrictEqual(SPr.carenciasConReparto({ ...filaH, precio_base: String(P4 * 10), cuantia_cop: P4 * 10 }, { dentro_de_k: false }, {}, plural), ["capacidad"], "…y cuando ningún reparto alcanza, sí lo es");
       // d · si chocan experiencia y capacidad, se dice el choque, no «falta capacidad»
-      const choque = R.fronteraReparto({ dueno: PR2.helder, socio: { ...PR2.genesis, id: "g_sin_exp", expSeg72MayoresSMMLV: [5] }, presupuestoCOP: 5500 * SM2, crpc: 5500 * SM2, tipoContrato: "Obra" });
+      const choque = R.fronteraReparto({ dueno: PR2.helder, socio: { ...PR2.genesis, id: "g_sin_exp", expSeg72MayoresSMMLV: [5] }, presupuestoCOP: 5500 * SM2, salarios: SALARIOS_2026, crpc: 5500 * SM2, tipoContrato: "Obra" });
       assert.strictEqual(choque.suya_maxima, null);
       assert.ok(/chocan dos reglas/.test(choque.frase), `«${choque.frase}»`);
       // e · sin nada medible no hay porcentaje
       const nada = R.fronteraReparto({ dueno: PR2.helder, socio: PR2.genesis, presupuestoCOP: 0, crpc: null, tipoContrato: "Obra" });
       assert.strictEqual(nada.suya_maxima, null, "sin presupuesto ni experiencia medible, «99/1» sería una cifra que nadie midió");
       // f · la tarjeta nunca dice «null %»
-      const fila60 = { id_del_proceso: "SPN", nombre_del_procedimiento: "CONSTRUCCION DE VIA", descripci_n_del_procedimiento: "Construcción de vía. No se pagará anticipo.", modalidad_de_contratacion: "Licitación pública", estado_del_procedimiento: "Presentación de oferta", precio_base: String(60000e6), cuantia_cop: 60000e6, duracion: "36", unidad_de_duracion: "Meses", codigo_principal_de_categoria: "72141000", tipo_de_contrato: "Obra" };
+      const fila60 = { id_del_proceso: "SPN", nombre_del_procedimiento: "CONSTRUCCION DE VIA", descripci_n_del_procedimiento: "Construcción de vía. No se pagará anticipo.", modalidad_de_contratacion: "Licitación pública", estado_del_procedimiento: "Presentación de oferta", precio_base: String(60000e6), cuantia_cop: 60000e6, duracion: "36", unidad_de_duracion: "Meses", codigo_principal_de_categoria: "72141000", tipo_de_contrato: "Obra", fecha_de_publicacion_del: "2026-09-01T10:00:00.000" };
       /* una socia con respaldo de sobra (clon de PRODIAC) y sin experiencia que
          aportar: abre capacidad, tope y caja al 50/50, pero con Helder solo no se
          llega a la experiencia de 11.000 salarios → ningún reparto sirve */
@@ -15262,7 +15424,7 @@ async function main() {
     const PA = require("../lib/participacion.js");
     const R = require("../lib/reparto.js");
     const D = require("../lib/documentos_proceso.js");
-    const { PERFILES: PP, SMMLV: SMP } = require("../lib/perfiles.js");
+    const { PERFILES: PP } = require("../lib/perfiles.js"); const SMP = SM_2026;
     const { cumpleRequisito } = require("../lib/diff.js");
     const leer = (pagina, ...frases) => PA.leerParticipacion(`\f${pagina}\n${frases.join("\n")}\n`);
     const formas = (r) => r.map((c) => [c.forma, c.porcentaje, c.mayoritaria]);
@@ -15379,7 +15541,7 @@ async function main() {
 
     // (5) EL REPARTO CON LA CLÁUSULA. Dos que solo llegan JUNTOS a la experiencia (3.000 + 3.000 ante 3.750): los dos aportan
     const dos = (exp) => ({ dueno: { ...PP.helder, expSeg72MayoresSMMLV: [exp] }, socio: { ...PP.genesis, id: "g_prueba", expSeg72MayoresSMMLV: [exp] } });
-    const baseF = { ...dos(3000), presupuestoCOP: 5000 * SMP, crpc: 1 * SMP, tipoContrato: "Obra" };
+    const baseF = { ...dos(3000), presupuestoCOP: 5000 * SMP, salarios: SALARIOS_2026, crpc: 1 * SMP, tipoContrato: "Obra" };
     const conCl = (clausulas, extra = {}) => R.fronteraReparto({ ...baseF, ...extra, pliego: { leidos: 1, documentos: ["Pliego (p.pdf)"], clausulas, metodo: null, financieros: [], ...(extra.pliego || {}) } });
     const cl = (forma, porcentaje, mayoritaria = false) => ({ forma, porcentaje, mayoritaria, cita: "cita literal", pagina: 12, documento: "Pliego (p.pdf)" });
     assert.strictEqual(R.fronteraReparto(baseF).suya_maxima, 99, "sin cláusula, la regla 50/5/10 deja 99/1 (los dos aportan)");
@@ -15438,7 +15600,7 @@ async function main() {
     {
       // g · el pliego DICE que pondera y con esa fórmula el requisito falla con todo reparto: se dice, no «puede quedarse con 99»
       const fin5 = [{ clave: "capital_trabajo", titulo: "Capital de trabajo", campo: "capitalTrabajo", sentido: "min", exige_valor: 5000e6, documento: "Pliego (p.pdf)", pagina: 30 }];
-      const bHP = { dueno: PP.helder, socio: PP.prodiac, presupuestoCOP: 3000 * SMP, crpc: 3000 * SMP, tipoContrato: "Obra" };
+      const bHP = { dueno: PP.helder, socio: PP.prodiac, presupuestoCOP: 3000 * SMP, salarios: SALARIOS_2026, crpc: 3000 * SMP, tipoContrato: "Obra" };
       const leidoP = R.fronteraReparto({ ...bHP, pliego: { leidos: 1, clausulas: [], financieros: fin5, cumpleRequisito, metodo: { metodo: "componentes_ponderados", cita: "c", pagina: 33, documento: "Pliego (p.pdf)" } } });
       assert.strictEqual(leidoP.financiero.en_rojo_con_la_formula_del_pliego.length, 1);
       assert.ok(/Pero con la fórmula que trae el pliego .*capital de trabajo no se cumple con ningún reparto/.test(leidoP.frase), `«${leidoP.frase}»`);
@@ -15454,7 +15616,7 @@ async function main() {
     // (6) LOS INDICADORES CON LAS TRES FÓRMULAS: Helder + PRODIAC ante un capital de trabajo de 1.000 millones
     {
       const fin = [{ clave: "capital_trabajo", titulo: "Capital de trabajo", campo: "capitalTrabajo", sentido: "min", exige_valor: 1000e6, documento: "Pliego (p.pdf)", pagina: 30 }];
-      const bHP = { dueno: PP.helder, socio: PP.prodiac, presupuestoCOP: 3000 * SMP, crpc: 3000 * SMP, tipoContrato: "Obra" };
+      const bHP = { dueno: PP.helder, socio: PP.prodiac, presupuestoCOP: 3000 * SMP, salarios: SALARIOS_2026, crpc: 3000 * SMP, tipoContrato: "Obra" };
       const f3 = R.fronteraReparto({ ...bHP, pliego: { leidos: 1, clausulas: [], financieros: fin, cumpleRequisito } });
       assert.strictEqual(f3.suya_maxima, 93, "ponderando por participación, a 94/6 el capital de trabajo no llega: 93/7");
       assert.strictEqual(f3.financiero.suya_sin_ponderar, 99, "con la del pliego tipo (sumar los balances) llegaría a 99");
@@ -15519,7 +15681,7 @@ async function main() {
     const CE = require("../lib/codigos_experiencia.js");
     const R = require("../lib/reparto.js");
     const D = require("../lib/documentos_proceso.js");
-    const { PERFILES: PP, SMMLV: SMC } = require("../lib/perfiles.js");
+    const { PERFILES: PP } = require("../lib/perfiles.js"); const SMC = SM_2026;
     const leer = (...lineas) => CE.leerCodigosExperiencia(lineas.join("\n") + "\n");
     const segmentoLista = () => [{ codigos: ["72"], crudos: ["72"], regla: "solo_segmento" }];
 
@@ -15668,34 +15830,34 @@ async function main() {
     assert.deepStrictEqual([sin.estado, sin.medida], ["sin_limite", "segmento72"], "con el segmento 72 entero los dos pueden aportar");
     assert.deepStrictEqual([con.estado, con.medida, con.posibles], ["dueno_hasta_10", "codigos", { ambos: false, solo_dueno: false, solo_socio: true }],
       "con 72103300 Helder tiene cuatro contratos (127,59 salarios) y no llega al 5 %: no aporta y no pasa del 10 % (MUTACIÓN: ignorando los códigos sale «sin_limite»)");
-    const fCon = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721033"]) } });
+    const fCon = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721033"]) } });
     assert.strictEqual(fCon.suya_maxima, 10, `con esos códigos, usted no pasa del 10 %: ${fCon.frase}`);
     assert.ok(fCon.avisos.some((a) => /siete mayores contratos de cada uno que tienen alguno de los códigos que pide el documento «Pliego \(p\.pdf\)», pág\. 41 \(72103300\)/.test(a)), JSON.stringify(fCon.avisos));
     assert.ok(!fCon.avisos.includes(R.AVISO_CODIGOS), "medido por códigos, el aviso genérico no va");
     // imposible con los códigos: la frase nombra los códigos, no «de construcción»
-    const imp = R.fronteraReparto({ dueno: PP.helder, socio: PP.pics, presupuestoCOP: 4000 * SMC, crpc: null, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721033"]) } });
+    const imp = R.fronteraReparto({ dueno: PP.helder, socio: PP.pics, presupuestoCOP: 4000 * SMC, salarios: SALARIOS_2026, crpc: null, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721033"]) } });
     assert.ok(imp.suya_maxima == null && /con los siete mayores contratos de los dos juntos que tienen alguno de los códigos que pide el documento «Pliego \(p\.pdf\)», pág\. 41, llegan como mucho a/.test(imp.frase), imp.frase);
     // …y sin códigos, la frase de siempre, bien ordenada (revisión del 26-sep: salía «de los dos juntos de construcción,»)
-    const imp72 = R.fronteraReparto({ dueno: PP.helder, socio: PP.prodiac, presupuestoCOP: 60000 * SMC, crpc: null, tipoContrato: "Obra" });
+    const imp72 = R.fronteraReparto({ dueno: PP.helder, socio: PP.prodiac, presupuestoCOP: 60000 * SMC, salarios: SALARIOS_2026, crpc: null, tipoContrato: "Obra" });
     assert.ok(/con los siete mayores contratos de construcción de los dos juntos llegan como mucho a/.test(imp72.frase), imp72.frase);
     // la regla más exigente se dice: la aplicación solo comprobó uno
-    const f6 = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721015", "721033"], { regla: "al_menos_n", n: 6, alcance: "cada_contrato" }) } });
+    const f6 = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721015", "721033"], { regla: "al_menos_n", n: 6, alcance: "cada_contrato" }) } });
     assert.ok(f6.avisos.some((a) => /pide además que cada contrato tenga al menos 6 de esos códigos: la aplicación solo comprobó que tengan uno/.test(a)), JSON.stringify(f6.avisos));
     // la guarda de la clase desconocida: basura en la lista («857215» donde el pliego decía 72 15 15) → se mide con el 72 y se dice
-    const basura = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: CE.unirLecturas([{ codigos: ["721033", "857215"], crudos: ["72103300", "857215"], regla: "alguno", completa: true, pagina: 41, documento: "Pliego (p.pdf)" }]) } });
+    const basura = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: CE.unirLecturas([{ codigos: ["721033", "857215"], crudos: ["72103300", "857215"], regla: "alguno", completa: true, pagina: 41, documento: "Pliego (p.pdf)" }]) } });
     assert.deepStrictEqual([basura.experiencia.medida, basura.experiencia.estado, basura.experiencia.desconocidas, basura.experiencia.sospechosas], ["segmento72", "sin_limite", ["857215"], ["857215"]], "MUTACIÓN: sin la guarda, la basura se comía el código que sí movía la cota");
     assert.ok(basura.avisos.some((a) => /un código no parece bien leído \(857215: ninguna de las empresas los tiene\)\. Por eso la experiencia se midió con los siete mayores contratos de construcción/.test(a)), JSON.stringify(basura.avisos));
     // un código de ocho cifras bien leído que nadie tiene (Rionegro, CO1.REQ.10968059: 73151701): la guarda sigue, la frase no lo llama «mal leído»
-    const rio = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: CE.unirLecturas([{ codigos: ["721033", "731517"], crudos: ["72103300", "73151701"], regla: "alguno", completa: true, pagina: 11, documento: "Proyecto de pliego (p.pdf)" }]) } });
+    const rio = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: CE.unirLecturas([{ codigos: ["721033", "731517"], crudos: ["72103300", "73151701"], regla: "alguno", completa: true, pagina: 11, documento: "Proyecto de pliego (p.pdf)" }]) } });
     const avRio = rio.avisos.find((a) => /tabla de códigos/.test(a)) || "";
     assert.ok(rio.experiencia.medida === "segmento72" && /uno de sus códigos no lo tiene ninguna de las empresas \(731517\)/.test(avRio) && !/no parece bien leído/.test(avRio), avRio);
-    const cortadaR = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: uCortada } });
+    const cortadaR = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: uCortada } });
     assert.ok(cortadaR.experiencia.medida === "segmento72" && cortadaR.avisos.some((a) => /la tabla pudo quedar cortada/.test(a)), JSON.stringify(cortadaR.avisos));
     // la unión de dos documentos: el aviso no atribuye al pliego la regla del estudio previo (revisión adversaria)
     const dosDocs = CE.unirLecturas([
       { codigos: ["721033"], crudos: ["72103300"], regla: "alguno", completa: true, pagina: 41, documento: "Pliego (p.pdf)" },
       { codigos: ["721015", "721411"], crudos: ["72101500", "72141100"], regla: "todos", alcance: "cada_contrato", completa: true, pagina: 7, documento: "Estudios previos (ep.pdf)" }]);
-    const fDos = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 2, clausulas: [], codigos: dosDocs } });
+    const fDos = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 2, clausulas: [], codigos: dosDocs } });
     const avDos = fDos.avisos.find((a) => /siete mayores contratos de cada uno que tienen/.test(a)) || "";
     /* con la regla exacta (26-sep-2026) se aplica la lectura MÁS EXIGENTE, con su documento, y se dice que no coinciden */
     assert.ok(/que tienen todos los códigos que pide el documento «Estudios previos \(ep\.pdf\)», pág\. 7 \(72101500, 72141100\), en cada contrato\. Los documentos del proceso no piden lo mismo: se tomó lo más exigente\./.test(avDos), avDos);
@@ -15707,7 +15869,7 @@ async function main() {
     assert.strictEqual(R.consejoFrenteAlPliego({ recomendacion: { tipo: "solo" }, dueno: PP.helder, presupuestoSMMLV: 2000, tipoContrato: "Obra", codigos: u(["721411"]) }), null, "si con los códigos le alcanza, no dice nada");
     assert.strictEqual(R.consejoFrenteAlPliego({ recomendacion: { tipo: "solo" }, dueno: PP.helder, presupuestoSMMLV: 2000, tipoContrato: "Obra", codigos: u(["721033", "857215"]) }), null, "con una clase desconocida no se mide: no niega");
     // con otro certificado cargado: se mide con el 72 y se dice por qué
-    const viejo = R.fronteraReparto({ dueno: nuevo, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721033"]) } });
+    const viejo = R.fronteraReparto({ dueno: nuevo, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: u(["721033"]) } });
     assert.strictEqual(viejo.experiencia.medida, "segmento72");
     assert.ok(viejo.avisos.some((a) => /la aplicación no tiene por contrato el registro de proponente que está cargado para .* \(es otro certificado\)/.test(a)), JSON.stringify(viejo.avisos));
     // interventoría: sin códigos no se mide (la lista del 72 no la trae); con los códigos del pliego, sí
@@ -15716,7 +15878,7 @@ async function main() {
     const intvC = R.reglaExperiencia({ ...intv, codigos: u(["811015"]) });
     assert.ok(intvC.medida === "codigos" && intvC.estado !== "sin_dato", JSON.stringify(intvC));
     // la tarjeta (sin pliego) sigue igual: el segmento 72 y el aviso de siempre
-    const tarjeta = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, tipoContrato: "Obra" });
+    const tarjeta = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 2000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra" });
     assert.ok(tarjeta.experiencia.medida === "segmento72" && tarjeta.avisos.includes(R.AVISO_CODIGOS));
 
     // (4-bis) LA REGLA EXACTA (26-sep-2026, visto bueno del dueño: «dale la lectura estricta»)
@@ -15745,10 +15907,10 @@ async function main() {
       const rConj = R.reglaExperiencia({ ...baseEx, codigos: uEx({ regla: "al_menos_n", n: 3, alcance: "conjunto" }) });
       assert.ok(!rConj.exacta && rConj.caso.aporta_dueno === 4820, "«entre todos los contratos» no se mide por contrato: sigue «alguno»");
       assert.ok(!R.reglaExperiencia({ ...baseEx, codigos: uEx({ regla: "al_menos_n", n: 9, alcance: null }) }).exacta, "una N mayor que la lista es una mala lectura: no se aplica");
-      const fEx = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: uEx({ regla: "al_menos_n", n: 3, alcance: null }) } });
+      const fEx = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: uEx({ regla: "al_menos_n", n: 3, alcance: null }) } });
       const avEx = fEx.avisos.find((a) => /siete mayores contratos de cada uno/.test(a)) || "";
       assert.ok(/que tienen al menos 3 de los códigos que pide el documento «Pliego \(p\.pdf\)», pág\. 30 \(72101500, 72102900, 72103300, 72141100\), en cada contrato\. El pliego no aclara si es en cada contrato o entre todos los contratos: se tomó en cada contrato, que es lo más exigente/.test(avEx) && !/solo comprobó que tengan uno/.test(avEx), avEx);
-      const fExCada = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: uEx({ regla: "al_menos_n", n: 3, alcance: "cada_contrato" }) } });
+      const fExCada = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: uEx({ regla: "al_menos_n", n: 3, alcance: "cada_contrato" }) } });
       assert.ok(!fExCada.avisos.some((a) => /no aclara si es en cada contrato/.test(a)), "si el pliego lo dice, no se habla de suposición");
       // una tabla ESCALONADA (72 · 7210 · 721015 · 7214 · 721411) cuenta las hojas: «al menos 2» es de las dos clases (revisión adversaria)
       const esc = CE.unirLecturas([{ codigos: ["72", "7210", "721015", "7214", "721411"], crudos: ["72000000", "72100000", "72101500", "72140000", "72141100"], regla: "al_menos_n", n: 2, alcance: null, completa: true, pagina: 5, documento: "Pliego (p.pdf)" }]);
@@ -15761,7 +15923,7 @@ async function main() {
       const rDos = R.reglaExperiencia({ ...baseEx, codigos: dosPorContrato });
       assert.ok(rDos.exacta && rDos.exacta.reglas === 2, JSON.stringify(rDos.exacta));
       assert.deepStrictEqual(R.mayoresConExacta(PP.helder, R.reglaExacta(dosPorContrato)), [43.65, 27.42], "las dos reglas a la vez en cada contrato: los de Helder que cumplen ambas, contados en el certificado (MUTACIÓN: con solo la primera salían siete)");
-      const fDosR = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, tipoContrato: "Obra", pliego: { leidos: 2, clausulas: [], codigos: dosPorContrato } });
+      const fDosR = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 2, clausulas: [], codigos: dosPorContrato } });
       assert.ok(fDosR.avisos.some((a) => /piden más de una regla por contrato: se exigieron todas a la vez/.test(a)), JSON.stringify(fDosR.avisos));
       // la huella: si los códigos por contrato no son los del índice, no se usan
       const IDC2 = require("../data/contratos_rup_codigos.json");
@@ -15775,7 +15937,7 @@ async function main() {
       const soloT = R.consejoFrenteAlPliego({ recomendacion: { tipo: "solo" }, dueno: PP.helder, presupuestoSMMLV: 3000, tipoContrato: "Obra", codigos: uEx({ regla: "todos", alcance: null }) });
       assert.ok(soloT && /\(todos en cada contrato: 72101500/.test(soloT.frase) && /sus contratos suman como mucho 0 salarios mínimos/.test(soloT.frase) && /El pliego no aclara si es en cada contrato o entre todos los contratos/.test(soloT.frase), JSON.stringify(soloT));
       // lo que se manda a verificar sigue la regla del pliego aunque no se haya podido medir (un código que nadie tiene)
-      const fVer = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: CE.unirLecturas([{ codigos: ["721015", "721029", "731517"], crudos: ["72101500", "72102900", "73151701"], regla: "al_menos_n", n: 2, alcance: "cada_contrato", completa: true, pagina: 9, documento: "Pliego (p.pdf)" }]) } });
+      const fVer = R.fronteraReparto({ dueno: PP.helder, socio: PP.genesis, presupuestoCOP: 3000 * SMC, salarios: SALARIOS_2026, tipoContrato: "Obra", pliego: { leidos: 1, clausulas: [], codigos: CE.unirLecturas([{ codigos: ["721015", "721029", "731517"], crudos: ["72101500", "72102900", "73151701"], regla: "al_menos_n", n: 2, alcance: "cada_contrato", completa: true, pagina: 9, documento: "Pliego (p.pdf)" }]) } });
       assert.ok(fVer.avisos.some((a) => /verifique en esa tabla que los que aporte cada uno tengan al menos 2 de esos códigos en cada contrato/.test(a)), JSON.stringify(fVer.avisos));
       // el lector: «cada uno de los siguientes códigos» es «todos»; una tabla de código y cuantía no es regla de códigos
       assert.strictEqual(CE.reglaDe("los contratos deberan contener cada uno de los siguientes codigos:").regla, "todos", "CO1.REQ.8859039 (MUTACIÓN: «uno de los siguientes» casaba dentro de «cada uno de…» y daba «alguno»)");
@@ -16115,7 +16277,7 @@ async function main() {
     assert.deepStrictEqual([noTengan.liquidez.valor, noTengan.liquidez.tabla], [1.5, "demas"], `«que no tengan o acrediten la calidad de MIPYME» es la tabla de los demás (CO1.REQ.8647413): ${JSON.stringify(noTengan.liquidez)}`);
     // (6, 7) el texto dice el tope de verdad, y la interventoría no baja la cota
     const gr = (n) => ({ ...PM.prodiac, id: n, nombre: n, expSeg72MayoresSMMLV: Array(7).fill(100) });
-    const fr = Rp.fronteraReparto({ dueno: gr("A"), socio: gr("B"), presupuestoCOP: 440 * require("../lib/perfiles.js").SMMLV, tipoContrato: "Obra" });
+    const fr = Rp.fronteraReparto({ dueno: gr("A"), socio: gr("B"), presupuestoCOP: 440 * require("../lib/salario_minimo.js").smmlvHoy(), tipoContrato: "Obra" });
     assert.ok(/con hasta seis contratos entre los dos/.test(fr.frase), `el texto dice el tope que se usó (MUTACIÓN: «siete» con la cuenta hecha con seis): ${fr.frase}`);
     const solaGran = Rp.experienciaSola({ perfil: gr("A"), exigidaSMMLV: 660, presupuestoSMMLV: 440, tipoContrato: "Obra" });
     assert.deepStrictEqual([solaGran.estado, solaGran.contratos], ["no", 6], `experienciaSola (R-02) usa el mismo tope: una gran empresa sola, seis contratos (MUTACIÓN: con siete, «revisar»): ${JSON.stringify(solaGran)}`);
@@ -16133,11 +16295,11 @@ async function main() {
     assert.strictEqual(Df.extraerHabilitantes(M2R.replace("(Cifras expresadas en SMMLV)", "")).liquidez.limite_rango_smmlv, undefined, "sin decir que son salarios mínimos, no hay límite");
     const hMR = Dp.hechosDeTexto(M2R, { tipo: "matriz_indicadores" });
     const liqMR = (pres) => Dp.loQueDicen({ indice: { archivos: [], plan: [] }, leidos: { r: { nombre: "m2.docx", tipo: "matriz_indicadores", hechos: hMR } }, ilegibles: {} },
-      { perfilObj: { tamanoEmpresa: "gran_empresa", liquidez: 1.35 }, presupuestoCOP: pres == null ? null : pres * require("../lib/perfiles.js").SMMLV, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_liquidez");
+      { perfilObj: { tamanoEmpresa: "gran_empresa", liquidez: 1.35 }, presupuestoCOP: pres == null ? null : pres * require("../lib/salario_minimo.js").smmlvHoy(), tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_liquidez");
     assert.deepStrictEqual([liqMR(68539).valor, liqMR(68539).estado], [1.4, "no_cumple"], `rango 2: 1,35 no llega a 1,4 (MUTACIÓN: la guía no elegía y lo mandaba a confirmar): ${JSON.stringify(liqMR(68539))}`);
     assert.ok(liqMR(856).estado === "cumple" && /rango 1 de la matriz \(menos de 40\.000\)/.test(liqMR(856).texto), `rango 1: cumple y dice por qué: ${liqMR(856).texto}`);
     assert.strictEqual(liqMR(null).estado, "revisar", "sin presupuesto, se confirma como antes");
-    const filaR = { id_del_proceso: "CO1.REQ.R2", cuantia_cop: String(68539 * require("../lib/perfiles.js").SMMLV), tipo_de_contrato: "Obra" };
+    const filaR = { id_del_proceso: "CO1.REQ.R2", cuantia_cop: String(68539 * require("../lib/salario_minimo.js").smmlvHoy()), tipo_de_contrato: "Obra" };
     const dcMR = Dcm.armarEntrada({ fila: filaR, perfil: { ...PM.prodiac, liquidez: 1.35 }, perfilId: "prodiac", texto: M2R, version: {}, hoy: "2026-09-27" }).lecturas_de_la_app.requisitos_numericos.liquidez;
     assert.deepStrictEqual([dcMR.valor, dcMR.cumple_segun_la_app], [1.4, "no"], `el dictamen elige el mismo rango (MUTACIÓN: no juzgaba): ${JSON.stringify([dcMR.valor, dcMR.cumple_segun_la_app])}`);
     /* EL CAPITAL DE TRABAJO ESTIMADO (27-sep-2026): la fórmula del documento base del pliego tipo, como estimado
@@ -16164,7 +16326,7 @@ async function main() {
     const hLotes = Dp.hechosDeTexto(M2R + "\nLOTE 1: vía urbana\nLOTE 2: vía rural", { tipo: "matriz_indicadores" });
     assert.strictEqual(hLotes.lotes, 2, "dos lotes numerados");
     const liqLotes = Dp.loQueDicen({ indice: { archivos: [], plan: [] }, leidos: { r: { nombre: "m2.docx", tipo: "matriz_indicadores", hechos: hLotes } }, ilegibles: {} },
-      { perfilObj: { tamanoEmpresa: "gran_empresa", liquidez: 1.35 }, presupuestoCOP: 68539 * require("../lib/perfiles.js").SMMLV, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_liquidez");
+      { perfilObj: { tamanoEmpresa: "gran_empresa", liquidez: 1.35 }, presupuestoCOP: 68539 * require("../lib/salario_minimo.js").smmlvHoy(), tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_liquidez");
     assert.ok(liqLotes.estado === "revisar" && /va por lotes/.test(liqLotes.texto), `por lotes se confirma (MUTACIÓN: se elegía con el total): ${JSON.stringify(liqLotes)}`);
     const dcLotes = Dcm.armarEntrada({ fila: filaR, perfil: { ...PM.prodiac, liquidez: 1.35 }, perfilId: "prodiac", texto: M2R + "\nLOTE 1: vía urbana\nLOTE 2: vía rural", version: {}, hoy: "2026-09-27" }).lecturas_de_la_app.requisitos_numericos.liquidez;
     assert.strictEqual(dcLotes.cumple_segun_la_app, null, "el dictamen tampoco elige por lotes");
@@ -16174,7 +16336,7 @@ async function main() {
       const M2L = M2R + "\nLOTE 1: vía urbana\nLOTE 2: vía rural";
       const hL = Dp.hechosDeTexto(M2L, { tipo: "matriz_indicadores" });
       const guiaL = (perfilObj, clave = "requisito_liquidez") => Dp.loQueDicen({ indice: { archivos: [], plan: [] }, leidos: { r: { nombre: "m2.docx", tipo: "matriz_indicadores", hechos: hL } }, ilegibles: {} },
-        { perfilObj: { tamanoEmpresa: "gran_empresa", ...perfilObj }, presupuestoCOP: 68539 * require("../lib/perfiles.js").SMMLV, tipoContrato: "Obra" }).hechos.find((x) => x.clave === clave);
+        { perfilObj: { tamanoEmpresa: "gran_empresa", ...perfilObj }, presupuestoCOP: 68539 * require("../lib/salario_minimo.js").smmlvHoy(), tipoContrato: "Obra" }).hechos.find((x) => x.clave === clave);
       const dcL = (perfil, id = "liquidez") => Dcm.armarEntrada({ fila: filaR, perfil: { ...PM.prodiac, ...perfil }, perfilId: "prodiac", texto: M2L, version: {}, hoy: "2026-09-27" }).lecturas_de_la_app.requisitos_numericos[id];
       const alta = guiaL({ liquidez: 1.5 }), baja = guiaL({ liquidez: 1.2 });
       assert.ok(alta.estado === "cumple" && !alta.confirmar && /cumple las dos/.test(alta.texto) && /el lote al que se presente/.test(alta.texto), `1,5 cumple 1,3 y 1,4: cumple en cualquier lote (MUTACIÓN: se mandaba a confirmar): ${JSON.stringify(alta)}`);
@@ -16835,6 +16997,16 @@ async function main() {
     const tN4 = await textoGuardado(redis, idN4);
     assert.ok(tN4.version === 1 && tN4.mas_nuevo_sin_leer && tN4.mas_nuevo_sin_leer.nombre === "PLIEGO DEFINITIVO MODIFICADO.pdf",
       `el pliego leído del vigía también avisa del más nuevo sin leer (MUTACIÓN: sin aviso en ese camino): ${JSON.stringify({ version: tN4.version, aviso: tN4.mas_nuevo_sin_leer })}`);
+    /* (4d-bis) AL CORREGIRSE EL DÍA DE CARGA (27-dic-2026), lo ya leído sigue al índice: dos archivos subidos a la vez no quedan en días distintos */
+    const idS = "CO1.REQ.TXT021", DocsS = require("../lib/handlers/pliego/documentos.js");
+    const dosDelMismoDia = (dia) => [arch("1", "CCE-EICP-GI-01 Documento base V4.pdf", "documento_base", dia), { ...arch("2", "PLIEGO DE CONDICIONES DEFINITIVO.pdf", "pliego", dia), motivo_omision: pesado }];
+    await sembrar(idS, dosDelMismoDia("2026-02-11"));
+    await leer(idS, "1", BASE);
+    assert.strictEqual((await textoGuardado(redis, idS)).mas_nuevo_sin_leer, null, "subidos el mismo día: ninguno es «después»");
+    const dS = await DocsS.leerDocs(redis, idS);
+    dS.indice = { ...dS.indice, archivos: dosDelMismoDia("2026-02-12") };
+    await DocsS.escribirDocs(redis, idS, dS);
+    assert.deepStrictEqual([(await textoGuardado(redis, idS)).mas_nuevo_sin_leer, (await DocsS.leerDocs(redis, idS)).leidos["1"].fecha_carga], [null, "2026-02-12"], "[MUT] con el índice corregido tampoco: el dictamen no avisa de un pliego «publicado después» que se subió a la vez");
     /* (4e) lo cargado en Precios NO dice qué archivo es (2.ª revisión adversaria): el Formulario 1 soltado ANTES de que la
        lectura automática lea el pliego no le gana; frente a un pliego del vigía manda el orden del vigía, como en main */
     const idF = "CO1.REQ.TXT015";
@@ -17684,7 +17856,7 @@ async function main() {
     const filaDe = (o) => ({
       id_del_proceso: "SP", nombre_del_procedimiento: o.n, descripci_n_del_procedimiento: o.d || o.n,
       modalidad_de_contratacion: "Licitación pública", estado_del_procedimiento: "Presentación de oferta",
-      precio_base: String(o.v), cuantia_cop: o.v, codigo_principal_de_categoria: o.c || "72141000",
+      precio_base: String(o.v), cuantia_cop: o.v, codigo_principal_de_categoria: o.c || "72141000", fecha_de_publicacion_del: "2026-09-01T10:00:00.000",
       tipo_de_contrato: "Obra", // publicado: sin él la ley no consta y la capacidad no cierra (27-sep-2026, lib/requisitos_ley)
     });
     const SOCIOS = ["genesis"];
@@ -17712,14 +17884,14 @@ async function main() {
     {
       const { enriquecer } = require("../lib/negocio.js");
       const { crp: crpS } = require("../lib/capacidad.js");
-      const { SMMLV: SMS } = require("../lib/perfiles.js");
+      const SMS = SM_2026;
       const filaK = enriquecer({ ...filaDe({ n: "CONSTRUCCION DE VIA TERCIARIA EN CONCRETO", d: "Construcción de vía terciaria en concreto. No se pagará anticipo.", v: 5500 * SMS }), duracion: "6", unidad_de_duracion: "Meses" });
       const rK = SP.socioPorProceso({ fila: filaK, candidatos: ["genesis"] });
       const opG = rK.opciones.find((o) => o.socioId === "genesis");
       assert.ok(opG && opG.abre.includes("capacidad"), "Génesis abre la capacidad de este proceso");
-      const kRep = crpS({ integrantes: [{ perfil: PS.helder, participacion: opG.reparto.suya / 100 }, { perfil: PS.genesis, participacion: opG.reparto.del_socio / 100 }] }, 5500 * SMS);
+      const kRep = crpS({ integrantes: [{ perfil: PS.helder, participacion: opG.reparto.suya / 100 }, { perfil: PS.genesis, participacion: opG.reparto.del_socio / 100 }] }, 5500 * SMS, SMS);
       assert.ok(kRep >= filaK.cuantia_cop, `con el reparto sugerido (${opG.reparto.suya}/${opG.reparto.del_socio}) la K (${Math.round(kRep)}) tiene que cubrir el proceso`);
-      const kUnoMas = crpS({ integrantes: [{ perfil: PS.helder, participacion: (opG.reparto.suya + 1) / 100 }, { perfil: PS.genesis, participacion: (opG.reparto.del_socio - 1) / 100 }] }, 5500 * SMS);
+      const kUnoMas = crpS({ integrantes: [{ perfil: PS.helder, participacion: (opG.reparto.suya + 1) / 100 }, { perfil: PS.genesis, participacion: (opG.reparto.del_socio - 1) / 100 }] }, 5500 * SMS, SMS);
       assert.ok(kUnoMas < filaK.cuantia_cop, "y un punto más para el dueño ya no la cubre: es la FRONTERA, no un número cualquiera");
       assert.strictEqual(opG.reparto.suya, 58, "Helder + Génesis ante 5.500 salarios: 58/42 (medido)");
       assert.ok(/A 59\/41 deja de cumplir la capacidad de contratación/.test(opG.reparto.porque), `la frase dice dónde se rompe: «${opG.reparto.porque}»`);
@@ -18051,7 +18223,7 @@ async function main() {
       const DPc = require("../lib/documentos_proceso.js");
       const hCod = DPc.hechosDeTexto("\f1\nPLIEGO\nExperiencia específica: 3.000 SMMLV\n\f41\nLos Contratos aportados para efectos de acreditación de la experiencia requerida deben estar clasificados en alguno de los siguientes códigos:\n72103300\nServicios de mantenimiento y reparación de infraestructura\nLas personas naturales o jurídicas extranjeras deberán indicarlos.\n", { tipo: "pliego" });
       const docsCod = { indice: { archivos: [], plan: [] }, leidos: { d1: { nombre: "pliego.pdf", tipo: "pliego", tipo_legible: "Pliego", hechos: hCod } }, ilegibles: {} };
-      const filaCod = { ...filaDe({ n: "MANTENIMIENTO DE VIAS", v: 2000 * require("../lib/perfiles.js").SMMLV }), tipo_de_contrato: "Obra" };
+      const filaCod = { ...filaDe({ n: "MANTENIMIENTO DE VIAS", v: 2000 * require("../lib/salario_minimo.js").smmlvHoy() }), tipo_de_contrato: "Obra" };
       const contraste = require("../lib/handlers/perfil/seguimiento.js").socioFrenteAlPliego({ recomendacion: { tipo: "solo" }, frase: "Solo. Esta le alcanza sin socio: se queda con todo." }, filaCod, docsCod);
       assert.ok(contraste && /solo, la experiencia no le alcanza/.test(contraste.frase), JSON.stringify(contraste));
       const htmlCon = htmlConQuien({ socio: { ...veredictoSolo, contraste_pliego: contraste } });
@@ -21083,6 +21255,7 @@ async function main() {
     };
     const guardadasA = [CLa.meta, CLa.lock, CLa.lockHistorico, CLa.progreso, CLa.progresoHistorico, CLa.derivadosHechos, CLa.metaHistorico, CLa.autoLlamada, CLa.latidoUltimo, CLa.avisoSalud, "sync:fallos_seguidos"];
     const antesA = await redis.mget(guardadasA);
+    const clavesPreviasA = new Set(await redis.scan("*")), datasetPrevioA = socrata.getDataset();
     try {
       // 1 · cómo le fue y qué dice la salud: puras
       assert.strictEqual(AL.clasificarAutoLlamada({ status: 302, ubicacion: "https://vercel.com/sso-api?url=x&nonce=y" }), "muro");
@@ -21215,7 +21388,12 @@ async function main() {
          el DEL del candado falla, la tanda siguiente chocaba con él («ya hay una sincronización
          corriendo») y la anotación decía «siguió». Ahora se intenta soltar otra vez; si sigue puesto,
          no se encadena y la respuesta lo dice. La carga completa de 1 ms se rinde tras la primera página
-         guardada (con cualquier número de meses: la iteración lo usa igual) y encadena. */
+         guardada (con cualquier número de meses: la iteración lo usa igual) y encadena.
+         ENERO (26-dic-2026): para guardar una página tiene que HABER filas. Aquí el simulador llega sin
+         ninguna, y lo que cortaba la carga eran los meses vacíos que faltaban: con uno solo terminaba, y
+         la suite se ponía en rojo cada enero. Se le ponen las filas del año mientras dura la medida, y el
+         `finally` del bloque deja la base como estaba (las pruebas que siguen la esperan sin corpus). */
+      socrata.setDataset(generarDataset());
       const ahoraC = Date.now();
       const metaDelta = { last_full: new Date(ahoraC - 86400e3).toISOString(), last_sync: new Date(ahoraC - 3600e3).toISOString(), ano: new Date(ahoraC).getUTCFullYear() };
       const borrarDel = (veces) => { let n = 0; upstash.romper((c) => (String(c[0]).toUpperCase() === "DEL" && c[1] === CLa.lock && n++ < veces ? "The operation was aborted due to timeout" : null)); };
@@ -21236,6 +21414,7 @@ async function main() {
       assert.strictEqual(rCand.cuerpo.sin_cadena, undefined, "el segundo intento suelta el candado y la cadena sigue");
       assert.strictEqual(llegadasM.length, nAntesC + 1, "y la llamada sale");
       assert.strictEqual(await redis.get(CLa.lock), null, "el candado quedó libre antes de la llamada");
+      socrata.setDataset(datasetPrevioA);
       // el hermano del histórico: el mismo candado sin soltar, la misma guarda (su candado dura 600 s)
       {
         const rutaH = "/api/procesos?op=historico&desde=2025-01&hasta=2025-02&presupuesto=1";
@@ -21364,7 +21543,794 @@ async function main() {
       ponerEnv("VERCEL_AUTOMATION_BYPASS_SECRET", pasePrevio); ponerEnv("CRON_SECRET", cronPrevio);
       for (const s of servidores) { if (s.closeAllConnections) s.closeAllConnections(); s.close(); }
       for (let i = 0; i < guardadasA.length; i++) { if (antesA[i] == null) await redis.del(guardadasA[i]); else await redis.set(guardadasA[i], antesA[i]); }
+      socrata.setDataset(datasetPrevioA);
+      const nuevasA = (await redis.scan("*")).filter((k) => !clavesPreviasA.has(k));   // las páginas del corpus que guardó la carga cortada
+      if (nuevasA.length) await redis.del(...nuevasA);
     }
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════════
+     UNIDAD · EL SALARIO MÍNIMO DE CADA AÑO (26-dic-2026, lib/salario_minimo)
+     ───────────────────────────────────────────────────────────────────────────
+     La cifra de 2026 estaba escrita a mano en cuatro sitios y sin año: el 1 de enero de 2027 la
+     aplicación habría seguido con ella sin decirlo (11,10 % menos en la hora de mano de obra). Se
+     EJECUTAN las funciones reales con procesos de los dos lados del 1 de enero y con el que lo cruza:
+     la capacidad va con el salario del año del pliego (regla escrita, factor E); la experiencia
+     exigida se mide con los dos, porque el pliego tipo no dice el año y las entidades no coinciden.
+     (1) es LA CERRADURA DE CADA DICIEMBRE: sin el año en curso en la tabla, la suite no pasa.
+     ═══════════════════════════════════════════════════════════════════════════ */
+  bqSalario: { if (!corre("unidad salario mínimo por año")) break bqSalario;
+    const Sal = require("../lib/salario_minimo.js");
+    const { PERFILES: PerfSal } = require("../lib/perfiles.js");
+    const CapSal = require("../lib/capacidad.js"), RpSal = require("../lib/reparto.js"), DfSal = require("../lib/diff.js"), DpSal = require("../lib/documentos_proceso.js");
+    const S26 = Sal.TABLA[2026].salario, S27 = Sal.TABLA[2027].salario;
+    const aMs = (t) => Date.parse(t);
+
+    /* (1) el año de hoy está en la tabla, los años van seguidos, suben, y cada cifra lleva su decreto */
+    const deHoy = Sal.salarioHoy();
+    assert.ok(deHoy.en_tabla, `FALTA el salario mínimo de ${deHoy.anio} en lib/salario_minimo.js (se está usando el de ${deHoy.anio_usado}): agréguelo con los dos decretos LEÍDOS, no de una noticia`);
+    Sal.ANIOS.forEach((a, i) => {
+      const f = Sal.TABLA[a], previo = i ? Sal.TABLA[a - 1] : null;
+      assert.ok(!i || previo, `la tabla no puede saltarse años: falta el ${a - 1}`);
+      assert.ok(Number.isInteger(f.salario) && Number.isInteger(f.auxilio) && f.auxilio > 0 && f.salario > 5 * f.auxilio, `${a}: el salario y el auxilio son pesos enteros y no están cambiados de sitio`);
+      if (previo) assert.ok(f.salario > previo.salario && f.auxilio >= previo.auxilio, `${a}: el salario mínimo no baja de un año a otro`);
+      for (const n of [f.norma, f.norma_auxilio]) assert.ok(new RegExp(`^Decreto \\d{3,4} de (${a - 1}|${a})$`).test(n), `${a}: cada cifra con su decreto, del año anterior o del mismo → ${n}`);
+      assert.notStrictEqual(f.norma, f.norma_auxilio, `${a}: el salario y el auxilio salen en decretos distintos`);
+    });
+    assert.deepStrictEqual([S26, S27, Sal.TABLA[2027].auxilio], [1750905, 1927746, 294254], "las cifras leídas en los Decretos 1469 de 2025, 1985 de 2026 y 1986 de 2026");
+    assert.deepStrictEqual(Sal.TABLA[2025], { salario: 1423500, auxilio: 200000, norma: "Decreto 1572 de 2024", norma_auxilio: "Decreto 1573 de 2024" }, "la de 2025, con que se miden los pliegos de ese año que siguen abiertos");
+    // el año cambia a la medianoche de COLOMBIA, y un año que no está usa el más cercano y lo dice
+    assert.deepStrictEqual(["2027-01-01T04:59:59Z", "2027-01-01T05:00:00Z"].map((t) => Sal.smmlvHoy(aMs(t))), [S26, S27], "MUTACIÓN: con el reloj en hora universal el salario nuevo entraba a las 7 de la noche del 31");
+    const ultimo = Sal.ANIOS[Sal.ANIOS.length - 1], sinDecreto = Sal.salarioDe(ultimo + 1);
+    assert.deepStrictEqual([sinDecreto.en_tabla, sinDecreto.anio_usado, sinDecreto.anio], [false, ultimo, ultimo + 1], "un año sin decreto usa el último conocido y lo DICE");
+    assert.deepStrictEqual([Sal.salarioDe(2020).anio_usado, Sal.salarioDe(null).anio], [Sal.ANIOS[0], Sal.anioHoy()], "uno anterior a la tabla, el primero; sin año, el de hoy");
+
+    /* (2) qué año le toca a cada proceso */
+    const f0 = (d) => `${d}T10:00:00.000`;
+    const filaSal = (extra = {}) => ({ id_del_proceso: "CO1.REQ.SAL", nombre_del_procedimiento: "Construcción de pavimento en vía urbana", descripci_n_del_procedimiento: "Obra civil de pavimentación", codigo_principal_de_categoria: "V1.72141000",
+      tipo_de_contrato: "Obra", modalidad_de_contratacion: "Licitación pública Obra Publica", fase: "Presentación de oferta", estado_del_procedimiento: "Publicado", cuantia_cop: 700e6, duracion: "8", unidad_de_duracion: "Meses", anticipo_pct: 20,
+      entidad: "ALCALDÍA DE PRUEBA", departamento_entidad: "Tolima", ciudad_entidad: "IBAGUÉ", ...extra });
+    const deDiciembre = { fecha_de_publicacion_fase_3: f0("2026-12-02"), fecha_cierre: f0("2026-12-29") };
+    const queCruza = { fecha_de_publicacion_fase_3: f0("2026-12-18"), fecha_cierre: f0("2027-01-20") };
+    const deEnero = { fecha_de_publicacion_fase_3: f0("2027-01-04"), fecha_cierre: f0("2027-01-20") };
+    const NAVIDAD = aMs("2026-12-26T15:00:00Z");
+    const enObservaciones = { fase: "Presentación de observaciones", fecha_de_publicacion_fase_2: f0("2026-12-10"), fecha_de_publicacion_del: f0("2026-12-10"), fecha_cierre: f0("2027-02-10") };
+    for (const [que, extra, ahora, esperado] of [
+      ["pliego definitivo y cierre en el mismo año", deDiciembre, NAVIDAD, ["pliego_definitivo", 2026, 2026, false]],
+      ["pliego de diciembre que cierra en enero", queCruza, NAVIDAD, ["pliego_definitivo", 2026, 2027, true]],
+      ["pliego de enero", deEnero, NAVIDAD, ["pliego_definitivo", 2027, 2027, false]],
+      ["en observaciones: el definitivo saldrá hoy o después", enObservaciones, NAVIDAD, ["borrador", 2026, 2027, true]],
+      ["el mismo proyecto, visto en enero", enObservaciones, aMs("2027-01-05T15:00:00Z"), ["borrador", 2027, 2027, false]],
+      ["manifestación de interés: manda su fecha de publicación", { fase: "Manifestación de interés (Menor Cuantía)", fecha_de_publicacion: f0("2026-12-20"), fecha_cierre: f0("2027-01-15") }, NAVIDAD, ["publicacion", 2026, 2027, true]],
+      ["sin ninguna fecha, el de hoy", {}, NAVIDAD, ["sin_fecha", 2026, 2026, false]],
+      ["un cierre a diez años es una fecha mal escrita", { ...queCruza, fecha_cierre: f0("2036-01-20") }, NAVIDAD, ["pliego_definitivo", 2026, 2026, false]],
+      ["un cierre anterior al pliego no dice nada", { ...deEnero, fecha_cierre: f0("2026-12-30") }, NAVIDAD, ["pliego_definitivo", 2027, 2027, false]],
+      ["un cierre dos años después todavía cuenta, con el último salario conocido", { ...queCruza, fecha_cierre: f0("2028-01-20") }, NAVIDAD, ["pliego_definitivo", 2026, 2028, true]],
+      ["y uno a tres años, ya no", { ...queCruza, fecha_cierre: f0("2029-01-20") }, NAVIDAD, ["pliego_definitivo", 2026, 2026, false]],
+      ["sin la fecha de cierre de la ficha, la de recepción de ofertas", { ...queCruza, fecha_cierre: undefined, fecha_de_recepcion_de: f0("2027-01-20") }, NAVIDAD, ["pliego_definitivo", 2026, 2027, true]],
+      ["fase sin reconocer pero con fecha de borrador: sigue sin pliego definitivo", { fase: "Otra", fecha_de_publicacion_fase_2: f0("2026-11-10"), fecha_de_publicacion_del: f0("2026-11-10") }, aMs("2027-01-05T15:00:00Z"), ["borrador", 2027, 2027, false]],
+      ["fase sin reconocer y sin borrador: manda la publicación", { fase: "Otra", fecha_de_publicacion_del: f0("2026-11-10") }, aMs("2027-01-05T15:00:00Z"), ["publicacion", 2026, 2026, false]],
+      ["publicado el 1 de enero a las 12:18 de la noche: la fecha de la fase viene cinco horas atrás y decía 2026", { fecha_de_publicacion_fase_3: "2026-12-31T19:18:05.237", fecha_de_publicacion_del: "2027-01-01T00:18:05.237", fecha_cierre: f0("2027-01-20") }, NAVIDAD, ["pliego_definitivo", 2027, 2027, false]],
+      ["lo mismo en manifestación de interés", { fase: "Manifestación de interés (Menor Cuantía)", fecha_de_publicacion: "2026-12-31T19:18:05.237", fecha_de_publicacion_del: "2027-01-01T00:18:05.237", fecha_cierre: f0("2027-01-20") }, NAVIDAD, ["publicacion", 2027, 2027, false]],
+      ["la publicación de otra fase, semanas antes, no manda sobre la del pliego definitivo", { fecha_de_publicacion_fase_3: f0("2027-01-04"), fecha_de_publicacion_del: f0("2026-12-10"), fecha_cierre: f0("2027-01-20") }, NAVIDAD, ["pliego_definitivo", 2027, 2027, false]],
+      ["sin ninguna fecha de publicación y con el cierre en enero", { fecha_cierre: f0("2027-01-20") }, NAVIDAD, ["sin_fecha", 2026, 2027, true]],
+      ["un año imposible se descarta aunque tenga forma de fecha", { fecha_de_publicacion_fase_3: f0("3026-12-18"), fecha_de_publicacion_del: f0("2026-11-20") }, NAVIDAD, ["publicacion", 2026, 2026, false]],
+      ["una fecha ilegible no es un año", { fecha_de_publicacion_fase_3: "pendiente", fecha_de_publicacion_del: f0("2026-11-20"), fecha_cierre: "por definir" }, NAVIDAD, ["publicacion", 2026, 2026, false]],
+    ]) {
+      const s = Sal.salariosDelProceso(filaSal(extra), ahora);
+      assert.deepStrictEqual([s.origen, s.publicacion.anio, s.cierre.anio, s.cruza], esperado, que);
+      assert.strictEqual(Sal.fraseDosSalarios(s) === null, !esperado[3], `${que}: la frase de los dos años solo sale cuando los cruza`);
+    }
+    const sX = Sal.salariosDelProceso(filaSal(queCruza), NAVIDAD), s27 = Sal.salariosDelProceso(filaSal(deEnero), NAVIDAD), s26 = Sal.salariosDelProceso(filaSal(deDiciembre), NAVIDAD);
+    assert.deepStrictEqual(Sal.presupuestoEnSalarios(700e6, sX), { alto: 700e6 / S26, bajo: 700e6 / S27 }, "el salario mayor da MENOS salarios: el del cierre es el que menos pide");
+    assert.deepStrictEqual([Sal.presupuestoEnSalarios(null, sX), Sal.presupuestoEnSalarios(0, sX)], [{ alto: null, bajo: null }, { alto: null, bajo: null }], "sin presupuesto no hay cifra, y no es 0");
+    assert.ok(/^El pliego definitivo todavía no sale y el proceso cierra en 2027/.test(Sal.fraseDosSalarios(Sal.salariosDelProceso(filaSal(enObservaciones), NAVIDAD))), "de un borrador no se dice de qué año es el pliego");
+    assert.ok(/^SECOP II no publica cuándo salió el pliego y el proceso cierra en 2027/.test(Sal.fraseDosSalarios(Sal.salariosDelProceso(filaSal({ fecha_cierre: f0("2027-01-20") }), NAVIDAD))), "ni del que no publica su fecha (MUTACIÓN: afirmaba «El pliego es de 2026»)");
+    /* juzgar con los dos y comparar lo que contestan: un solo juicio si no cruza; si cruza, el que menos pide y el que más */
+    {
+      const pedidos = [], juzgar = (v) => { pedidos.push(v); return { v, cabe: v <= 10 }; };
+      const uno = Sal.conLosDosSalarios({ alto: 7, bajo: 7 }, juzgar), nada = Sal.conLosDosSalarios({ alto: null, bajo: null }, () => "sin dato");
+      assert.ok(pedidos.length === 1 && uno.menosPide === uno.masPide && uno.cambia === false && nada.menosPide === "sin dato" && nada.cambia === false, "con el mismo año se juzga una sola vez");
+      const dos = Sal.conLosDosSalarios({ alto: 12, bajo: 9 }, juzgar, (x) => x.cabe), igual = Sal.conLosDosSalarios({ alto: 9, bajo: 8 }, juzgar, (x) => x.cabe);
+      assert.deepStrictEqual([dos.menosPide.v, dos.masPide.v, dos.cambia, igual.cambia], [9, 12, true, false], "`cambia` compara lo que se CONTESTA, no la cifra con que se midió");
+    }
+
+    /* (3) LA CAPACIDAD, con el del año del pliego, en la cascada, en la puerta y en el consorcio. El
+       presupuesto se busca con la función real: uno donde los dos salarios den capacidades distintas */
+    {
+      const RupSal = require("../lib/rup.js"), PuSal = require("../lib/puertas.js");
+      let perfilesMedidos = 0, cambiaPuerta = 0;
+      for (const id of ["helder", "genesis", "prodiac", "pics"]) {
+        const p = PerfSal[id];
+        let v = null;
+        for (let x = 1e8; x < 2e11 && v == null; x *= 1.01) if (CapSal.crp(p, x, S26) !== CapSal.crp(p, x, S27)) v = Math.round(x);
+        if (v == null) continue;
+        perfilesMedidos++;
+        for (const [extra, salario] of [[deDiciembre, S26], [queCruza, S26], [deEnero, S27]]) {
+          const l = filaSal({ ...extra, cuantia_cop: v });
+          const esperada = CapSal.crp(p, v, salario);
+          assert.strictEqual(RupSal.evaluarRup(l, id, null).k_cop, Math.round(esperada), `${id}: la cascada mide la capacidad con el salario del año del pliego (MUTACIÓN: con el de hoy)`);
+          assert.strictEqual(PuSal.evaluarPuertas(l, id, {}).p2_k.crp, Math.round(esperada), `${id}: y la puerta, con el mismo`);
+        }
+        /* y donde la carga (90 % del presupuesto, con 10 % de anticipo) queda entre las dos capacidades, el año decide si cabe */
+        let w = null;
+        for (let x = 1e8; x < 2e11 && w == null; x *= 1.01) if (CapSal.crp(p, x, S26) < 0.9 * x && 0.9 * x <= CapSal.crp(p, x, S27)) w = Math.round(x);
+        if (w == null) continue;
+        const cabe = (extra) => RupSal.evaluarRup(filaSal({ ...extra, cuantia_cop: w, anticipo_pct: 10 }), id, null).dentro_de_k;
+        assert.deepStrictEqual([cabe(deDiciembre), cabe(queCruza), cabe(deEnero)], [false, false, true], `${id}: con ${w} el pliego de diciembre no cabe y el de enero sí`);
+        cambiaPuerta++;
+      }
+      assert.strictEqual(perfilesMedidos, 4, "premisa: los cuatro perfiles tienen un presupuesto donde el año cambia la capacidad");
+      assert.ok(cambiaPuerta >= 2, `premisa: al menos en dos perfiles el año cambia si el proceso cabe (${cambiaPuerta})`);
+      const CoSal = require("../lib/consorcio.js"), par = [{ perfilId: "helder", participacion: 50 }, { perfilId: "pics", participacion: 50 }];
+      const plural = { integrantes: par.map((i) => ({ perfil: PerfSal[i.perfilId], perfilId: i.perfilId, participacion: 0.5 })) };
+      let vP = null;
+      for (let x = 1e8; x < 2e11 && vP == null; x *= 1.01) if (CapSal.crp(plural, x, S26) !== CapSal.crp(plural, x, S27)) vP = Math.round(x);
+      for (const [extra, salario] of [[queCruza, S26], [deEnero, S27]]) {
+        const r = await CoSal.simular(redis, { integrantes: par, proceso: filaSal({ ...extra, cuantia_cop: vP }), ahora: NAVIDAD });
+        assert.strictEqual(r.ok, true, JSON.stringify(r).slice(0, 200));
+        assert.strictEqual(r.capacidadContratacion, Math.round(CapSal.crp(plural, vP, salario)), "el consorcio también, con el salario del año del pliego");
+      }
+    }
+
+    /* (3b) EL SOCIO QUE OFRECE LA LISTA. Los dos juntos se prueban en los 99 repartos con el salario del pliego: aquí la carga queda
+       entre lo que alcanzan con el de 2026 y con el de 2027. Y el reparto que se sugiere se mide con los dos del proceso */
+    {
+      const SoSal = require("../lib/socio_por_proceso.js"), { cargaK: cargaSal } = require("../lib/rup.js"), [dueno, socio] = [PerfSal.helder, PerfSal.pics];
+      const mejor = (x, salario) => Math.max(...Array.from({ length: 99 }, (_, i) => CapSal.crp({ integrantes: [{ perfil: dueno, perfilId: "helder", participacion: (i + 1) / 100 }, { perfil: socio, perfilId: "pics", participacion: (99 - i) / 100 }] }, x, salario)));
+      let w = null;
+      for (let x = 1e9; x < 2e11 && w == null; x *= 1.01) { const [a, b] = [mejor(x, S26), mejor(x, S27)]; if (a < 0.8 * x && 0.8 * x <= b) w = Math.round(x); }
+      assert.ok(w, "premisa: hay un presupuesto que los dos juntos alcanzan con el salario de 2027 y no con el de 2026");
+      const fila = (extra) => filaSal({ ...extra, cuantia_cop: w, anticipo_pct: 20 });
+      assert.strictEqual(cargaSal(fila(deEnero), w).crpc_minimo, 0.8 * w, "premisa: con 20 % de anticipo la carga es el 80 %");
+      const plural = SoSal.pluralesDe("helder", ["pics"])[0].perfil, falta = (extra) => SoSal.carenciasConReparto(fila(extra), { dentro_de_k: false }, null, plural);
+      assert.deepStrictEqual([falta(deDiciembre), falta(queCruza), falta(deEnero)], [["capacidad"], ["capacidad"], []], "MUTACIÓN: con el salario de hoy, el mismo proceso se ofrecía con socio según el día en que se mirara");
+      const alcanza = (smmlv) => RpSal.capacidadEnAlgunReparto({ dueno, socio, presupuestoCOP: w, crpc: 0.8 * w, smmlv });
+      assert.deepStrictEqual([alcanza(S26), alcanza(S27)], [false, true], "y la función que recorre los repartos usa el que le pasan");
+      // el que cruza de año se publicó con el de 2026: su capacidad va con ese, aunque cierre con el de 2027
+      const conLaCapacidad = (extra) => RpSal.fronteraReparto({ dueno, socio, presupuestoCOP: w, crpc: 0.8 * w, salarios: Sal.salariosDelProceso(filaSal(extra)) });
+      assert.deepStrictEqual([deDiciembre, queCruza, deEnero].map((x) => conLaCapacidad(x).suya_maxima != null), [false, false, true], `MUTACIÓN: con el salario del cierre, el reparto daba por alcanzada una capacidad que no tienen → ${conLaCapacidad(queCruza).frase}`);
+      /* LA CAPACIDAD DE CADA REPARTO SE CALCULA UNA VEZ (28-dic-2026). Al juzgar con los dos salarios se hacía todo por partida doble y
+         la lista quedó más lenta justo en diciembre, cuando casi todo cierra en enero: la suite no alcanzó a terminar en GitHub */
+      const vecesQueSeMira = (hacer) => { let n = 0; const mira = (x) => new Proxy(x, { get: (o, k) => { if (k === "profesionales") n++; return o[k]; } }); hacer(mira(dueno), mira(socio)); return n; };
+      const enUna = vecesQueSeMira((a, b) => CapSal.crp({ integrantes: [{ perfil: a, perfilId: "helder", participacion: 0.5 }, { perfil: b, perfilId: "pics", participacion: 0.5 }] }, w, S26));
+      const repartosMedidos = (extra) => vecesQueSeMira((a, b) => RpSal.fronteraReparto({ dueno: a, socio: b, presupuestoCOP: w, crpc: 0.8 * w, crpcMinimo: 0.5 * w, salarios: Sal.salariosDelProceso(filaSal(extra)) })) / enUna;
+      assert.deepStrictEqual([queCruza, deEnero].map(repartosMedidos), [99, 99], "MUTACIÓN: eran 994 cuentas en el proceso que cruza de año y 268 en el que no");
+      const anios = (x) => RpSal.reglaConLosDosAnios({ dueno, socio, tipoContrato: "Obra" }, Sal.presupuestoEnSalarios(x, sX));
+      let e = null; for (let x = 1e9; x < 2e11 && e == null; x *= 1.01) if (anios(x).regla.estado === "sin_limite" && anios(x).exigente.estado === "imposible") e = Math.round(x);
+      // con la mitad de anticipo y dos años de obra la capacidad no estorba: solo decide la experiencia
+      const sugerido = (extra) => SoSal.repartoDe({ perfilBase: dueno, socio, fila: filaSal({ ...extra, cuantia_cop: e, anticipo_pct: 50, duracion: "24" }) });
+      assert.deepStrictEqual([queCruza, deEnero].map((x) => /solo sirve si la entidad pasa el presupuesto con el salario mínimo de 2027/.test(sugerido(x).porque)), [true, false], `el reparto que sugiere la lista dice de qué salario depende → ${sugerido(queCruza).porque}`);
+      /* …y ni la tarjeta ni la ficha lo dan por resuelto: si solo sirve con uno de los dos salarios, «con ese socio, sí» es un «depende»
+         (lo encontró la segunda revisión adversaria: la lista lo ponía primero, sin la condición) */
+      const conProdiac = (x) => RpSal.reglaConLosDosAnios({ dueno, socio: PerfSal.prodiac, tipoContrato: "Obra" }, Sal.presupuestoEnSalarios(x, sX));
+      let d = null; for (let x = 1e9; x < 2e11 && d == null; x *= 1.01) if (conProdiac(x).regla.estado === "sin_limite" && conProdiac(x).exigente.estado === "imposible") d = Math.round(x);
+      const loQueSeLee = (extra) => { const l = filaSal({ ...extra, cuantia_cop: d }), v = SoSal.socioPorProceso({ fila: l, base: "helder", candidatos: ["prodiac"], ctx: { rup: require("../lib/rup.js").evaluarRup(l, "helder", null), puertas: require("../lib/puertas.js").evaluarPuertas(l, "helder", {}), conocimiento: {} } }), r = SoSal.resumenParaLista(v); return [v.recomendacion.cierra_todo, r.cierra_todo, / se acerca, pero puede no bastar\./.test(r.linea), v.frase.endsWith(" Ojo: solo sirve si la entidad pasa el presupuesto con el salario mínimo de 2027; con el de 2026 no sirve ningún reparto."), /Reparto sugerido/.test(v.frase)]; };
+      assert.deepStrictEqual([queCruza, deEnero].map(loQueSeLee), [[false, false, true, true, false], [true, true, false, false, true]], "con PRODIAC: el que cruza de año depende, y el de enero queda resuelto");
+      /* y si además hay que confirmar que el objeto sea una obra, eso va primero: sin eso no hay reparto que valga */
+      {
+        const objeto = "IMPERMEABILIZACIÓN DE CUBIERTAS DEL HOSPITAL SAN RAFAEL", v = SoSal.socioPorProceso({ fila: filaSal({ ...queCruza, cuantia_cop: d, anticipo_pct: 50, duracion: "24", nombre_del_procedimiento: objeto, descripci_n_del_procedimiento: objeto, codigo_principal_de_categoria: "V1.80111500" }), base: "helder", candidatos: ["prodiac"] }), [o] = v.opciones;
+        assert.ok(o.objeto_por_confirmar && o.reparto.solo_con_un_salario && !o.cierra_todo && !o.sigue_faltando.length, `premisa: los dos «depende» a la vez → ${JSON.stringify(o).slice(0, 600)}`);
+        assert.strictEqual(v.frase, require("../lib/puertas.js").mensajeCasaSoloPorServicio(v.recomendacion.nombre));
+      }
+      /* y si con ninguno de los dos hay reparto, no se le manda a preguntar algo que no cambia nada */
+      const sinReparto = (x) => RpSal.fronteraReparto({ dueno, socio, presupuestoCOP: x, crpc: 0.8 * x, crpcMinimo: 0.8 * x, tipoContrato: "Obra", salarios: sX });
+      let z = null; for (let x = 1e9; x < 2e11 && z == null; x *= 1.01) { const f = sinReparto(x); if (f.suya_maxima == null && f.cambia_con_el_anio) z = f; }
+      assert.ok(z && z.avisos.some((a) => /Las cifras de aquí son con el de 2027; con ninguno de los dos hay un reparto que sirva\.$/.test(a)) && !z.avisos.some((a) => /Pregúntele a la entidad/.test(a)) && !z.solo_con_el_que_menos_pide, `sin reparto con ninguno → ${JSON.stringify(z && z.avisos)}`);
+      assert.deepStrictEqual([Sal.fraseDosSalarios(sX), Sal.fraseDosSalarios(sX, { preguntar: false })].map((t) => / Pregúntele a la entidad con cuál lo hace\.$/.test(t)), [true, false], "la pregunta se hace salvo que se pida callarla");
+    }
+
+    /* (3c) EL TOPE QUE LA EMPRESA SE FIJÓ, en salarios mínimos: la cascada, la puerta y el embudo del diagnóstico lo pasan a pesos con el de
+       hoy. El embudo rehacía la cuenta por su lado */
+    {
+      const RupSal = require("../lib/rup.js"), { empaquetar: emp, CLAVES: ClSal } = require("../lib/almacen.js"), PerMod = require("../lib/perfiles.js");
+      const claveMes = ClSal.chunk("2026-12", 990), cuantia_cop = Math.round(1000 * (S26 + S27) / 2), fila = filaSal({ ...deEnero, fecha_cierre: f0("2027-03-20"), cuantia_cop, ...{ id_del_proceso: "CO1.REQ.TOPE", precio_base: String(cuantia_cop), proceso_abierto: true } });
+      PerMod.PERFILES.prueba_tope = { ...PerfSal.prodiac, id: "prueba_tope", nombre: "Prueba del tope", topeSMMLV: 1000 };
+      try {
+        await redis.set(claveMes, emp([fila])[0]);
+        const embudo = async (cuando) => { const r = await conReloj(cuando, () => invocar(require("../lib/handlers/perfil/diagnostico.js"), "/api/perfil?op=diagnostico&perfil=prueba_tope", CAB_TOKEN)); assert.strictEqual(r.status, 200, JSON.stringify(r.cuerpo).slice(0, 300)); return r.cuerpo.embudo; };
+        const [nochevieja, anioNuevo] = ["2026-12-31T23:30:00-05:00", "2027-01-01T00:30:00-05:00"];
+        assert.deepStrictEqual([nochevieja, anioNuevo].map((c) => conReloj(c, () => RupSal.evaluarRup(fila, "prueba_tope", null).dentro_de_tope)), [false, true], "mil salarios mínimos de tope: el proceso pasa con el de 2027");
+        const [e26, e27] = [await embudo(nochevieja), await embudo(anioNuevo)];
+        assert.deepStrictEqual([e26.fuera_tope_estrategico, e26.fuera_capacidad_k, e27.fuera_tope_estrategico], [1, 0, 0], `y el diagnóstico cuenta lo mismo que la cascada → ${JSON.stringify([e26, e27])}`);
+      } finally { await redis.del(claveMes); delete PerMod.PERFILES.prueba_tope; }
+    }
+
+    /* (4) LA EXPERIENCIA: un «no» solo si lo es con los dos; un «cumple», también. La tabla del pliego
+       tipo pide el 75 % con uno o dos contratos y el 150 % con cinco: 700 millones son 399,79 salarios
+       de 2026 y 363,12 de 2027 */
+    {
+      const pliegoSal = "\f1\nPLIEGO DE CONDICIONES\n\f37\nNúmero de contratos con los Valor mínimo a certificar\ncuales el Proponente cumple (como % del Presupuesto Oficial de obra\nla experiencia acreditada expresado en SMMLV)\nDe 1 hasta 2 75%\nDe 3 hasta 4 120%\nHasta 5 150%\n";
+      const docsSal = { indice: { archivos: [], plan: [] }, ilegibles: {}, leidos: { 1: { nombre: "Pliego.pdf", tipo: "pliego", hechos: DpSal.hechosDeTexto(pliegoSal, { tipo: "pliego" }) } } };
+      const con = (lista) => ({ ...PerfSal.prodiac, id: "prueba_salario", nombre: "Prueba", expSMMLV: lista[0], expSeg72MayoresSMMLV: lista });
+      const exp = (perfilObj, salarios) => DpSal.loQueDicen(docsSal, { perfilObj, presupuestoCOP: 700e6, tipoContrato: "Obra", salarios }).hechos.find((x) => x.clave === "requisito_experiencia_general");
+      const estados = (lista) => [s26, sX, s27].map((s) => exp(con(lista), s).estado);
+      assert.deepStrictEqual(estados([285]), ["no_cumple", "revisar", "cumple"], "un contrato de 285: con el de 2026 no llega (299,84) y con el de 2027 sí (272,34); si cruza, ni «cumple» ni «no cumple» (MUTACIÓN: con uno solo de los dos)");
+      assert.deepStrictEqual(estados([150, 90, 70, 50, 40]), ["no_cumple", "no_cumple", "no_cumple"], "lo que no llega con ninguno de los dos sigue siendo «no»");
+      assert.deepStrictEqual(estados([400]), ["cumple", "cumple", "cumple"], "y lo que llega con los dos, «cumple»");
+      const x = exp(con([285]), sX);
+      assert.ok(Math.abs(x.valor - 0.75 * 700e6 / S27) < 1e-9 && /al salario mínimo de 2027\)/.test(x.texto) && x.texto.endsWith(` Esa cuenta es con el salario mínimo de 2027. Con el de 2026, que pide más, no llega ni con su contrato más grande (se piden 299,84 salarios mínimos). ${Sal.fraseDosSalarios(sX)}`), `se dice de qué año es la cuenta y qué contesta con el otro: ${x.texto}`);
+      // la guía de Mis procesos enseña `juicio_texto`: explica la cuenta hecha con el que menos pide (que aquí sí llega) y lleva la misma nota
+      assert.ok(x.texto.endsWith(` ${x.juicio_texto}`) && /^Su contrato más grande \(285 salarios mínimos[^)]*\) llega solo a lo que pide con un contrato\. .* Con el de 2026, que pide más, no llega/.test(x.juicio_texto), `MUTACIÓN: sin la nota, la guía decía solo «llega» en una casilla en ámbar → ${x.juicio_texto}`);
+      for (const s of [s26, s27]) assert.ok(!/unas entidades|pide más|se pide|null|undefined/.test(exp(con([285]), s).texto), `sin cruzar el año no se añade nada: ${exp(con([285]), s).texto}`);
+      /* la cifra es la de la fila que CADA salario usa: aquí con el de 2027 bastan dos contratos (272,34) y con el de 2026
+         hacen falta cuatro, que piden el 120 % (479,75). La nota daba «con 1 o 2 contratos, 299,84», que con el de 2026 no alcanza */
+      const otraFila = exp(con([150, 140, 100, 100, 100]), sX);
+      assert.ok(/llega a lo que pide con 2 contratos \(272,34 salarios mínimos\)/.test(otraFila.texto) && /Con el de 2026, que pide más, llega con sus 4 mayores contratos \(se piden 479,75 salarios mínimos\)\. El pliego es de 2026/.test(otraFila.texto) && !/299,84/.test(otraFila.texto), otraFila.texto);
+      // si contestan lo mismo, una frase corta, y no se manda a preguntar nada
+      const [siConLosDos, noConNinguno] = [[400], [150, 90, 70, 50, 40]].map((l) => exp(con(l), sX).texto);
+      assert.ok(siConLosDos.endsWith(" Esa cuenta es con el salario mínimo de 2027; con el de 2026, que pide más, también llega (se piden 299,84 salarios mínimos)."), siConLosDos);
+      assert.ok(noConNinguno.endsWith(" Esa cuenta es con el salario mínimo de 2027; con el de 2026 se pide todavía más."), noConNinguno);
+      // sin la lista de contratos solo se sabe el mayor, y no se afirma que llegue; sin la experiencia, se dice cuánto pide cada uno
+      const sinLista = exp({ ...con([285]), expSeg72MayoresSMMLV: null }, sX).texto, sinExperiencia = exp({ ...con([285]), expSMMLV: null, expSeg72MayoresSMMLV: null }, sX).texto;
+      assert.ok(/Con el de 2026, que pide más, podría llegar con 2 contratos del tamaño del más grande \(se piden 299,84 salarios mínimos\)\./.test(sinLista), sinLista);
+      assert.ok(sinExperiencia.endsWith(` La aplicación no tiene la experiencia de su empresa: compárela con su registro de proponente. Con el salario mínimo de 2026 se pide más: con 1 o 2 contratos, 299,84 salarios mínimos. ${Sal.fraseDosSalarios(sX)}`), sinExperiencia);
+      /* LA CIFRA ESCRITA EN UNA LÍNEA, ya en salarios: la exigida no cambia con el año, pero lo que el pliego tipo pide con un
+         solo contrato sí. Afirmaba «y a eso sí llega» con el que menos pide, sin decir que con el otro hacen falta dos */
+      const lineaSal = "\f22\nExperiencia general: el proponente debe acreditar experiencia por un valor igual o superior a 500 SMMLV.\n";
+      const docsLinea = { ...docsSal, leidos: { 1: { nombre: "Pliego.pdf", tipo: "pliego", hechos: DpSal.hechosDeTexto(lineaSal, { tipo: "pliego" }) } } };
+      const enLinea = (lista, s) => DpSal.loQueDicen(docsLinea, { perfilObj: con(lista), presupuestoCOP: 700e6, tipoContrato: "Obra", salarios: s }).hechos.find((q) => q.clave === "requisito_experiencia_smmlv").texto;
+      assert.ok(/con un solo contrato el pliego tipo exige 272,34 salarios mínimos, y a eso sí llega\..* Esa cuenta es con el salario mínimo de 2027\. Con el de 2026, que pide más, llega con sus 2 mayores contratos \(se piden 299,84 salarios mínimos\)\. El pliego es de 2026/.test(enLinea([285, 100], sX)), enLinea([285, 100], sX));
+      for (const [lista, s] of [[[285, 100], s26], [[285, 100], s27], [[600], sX], [[100, 50], sX]]) assert.ok(!/Esa cuenta es/.test(enLinea(lista, s)), `si el año no cambia nada de lo que se lee, no se menciona: ${enLinea(lista, s)}`);
+      /* la fila con dos cifras según el presupuesto (Matriz 2, límite de 40.000 salarios): con un presupuesto que está por encima con
+         el salario de 2026 y por debajo con el de 2027, no se escoge columna; si el pliego y el cierre son del mismo año, sí */
+      {
+        const fila = { valor: 1.3, valores: [1.3, 1.4], limite_rango_smmlv: 40000, tipo: "indice", pagina: 12, linea: "Índice de liquidez Mayor o igual a 1,3 Mayor o igual a 1,4" };
+        const docsRango = { ...docsSal, leidos: { 1: { nombre: "Matriz 2.pdf", tipo: "pliego", hechos: { requisitos_numericos: { liquidez: fila } } } } };
+        const enElLimite = 40000 * (S26 + S27) / 2;
+        const lee = (s) => DpSal.loQueDicen(docsRango, { perfilObj: { ...PerfSal.prodiac, liquidez: 1.35 }, presupuestoCOP: enElLimite, tipoContrato: "Obra", salarios: s }).hechos.find((q) => q.clave === "requisito_liquidez");
+        assert.deepStrictEqual([s26, sX, s27].map((s) => lee(s).estado), ["no_cumple", "revisar", "cumple"], `MUTACIÓN: con uno solo de los dos salarios se escogía la columna que menos pide → ${JSON.stringify([s26, sX, s27].map((s) => lee(s).texto))}`);
+      }
+      // la guía de Mis procesos y el dictamen, por sus funciones reales
+      const Gsal = require("../lib/guia_proceso.js"), Dsal = require("../lib/dictamen.js");
+      const nota = (extra) => Gsal.guiaDe({ fila: filaSal(extra), perfil: "helder", ctx: { ahoraMs: NAVIDAD, documentos: docsSal } }).exigencias.find((q) => q.clave === "experiencia_general").nota;
+      assert.deepStrictEqual([/salario mínimo de 2027; con el de 2026/.test(nota(queCruza)), /salario mínimo de 20\d\d[;.]/.test(nota(deDiciembre))], [true, false], `la guía lo dice solo en el que cruza: ${nota(queCruza)}`);
+      /* la casilla que compara el mayor contrato con el valor del proceso, en pesos, usaba el salario del pliego y decía «es
+         menor»; la de al lado usaba el del cierre y decía que llegaba */
+      {
+        const mayor = RpSal.mayorContratoPorSuPorcentaje(PerfSal.helder).smmlv, entreLosDos = Math.round(mayor * (S26 + S27) / 2);
+        const detalle = (extra, cuantia_cop) => Gsal.guiaDe({ fila: filaSal({ ...extra, cuantia_cop }), perfil: "helder", ctx: { ahoraMs: NAVIDAD } }).requisitos.find((q) => q.clave === "experiencia").detalle;
+        const [cruza, soloEn26, soloEn27] = [queCruza, deDiciembre, deEnero].map((e) => detalle(e, entreLosDos));
+        assert.ok(/es menor que el valor de este proceso \([^)]*\) con el salario mínimo de 2026, pero con el de 2027 vale \$[\d.]+ y lo supera\. El pliego es de 2026/.test(cruza), cruza);
+        assert.ok(/es menor que el valor/.test(soloEn26) && !/salario mínimo de/.test(soloEn26) && /supera el valor/.test(soloEn27) && !/salario mínimo de/.test(soloEn27), `${soloEn26} · ${soloEn27}`);
+        assert.ok(/supera el valor/.test(detalle(queCruza, mayor * S26 * 0.9)) && /es menor que el valor/.test(detalle(queCruza, mayor * S27 * 1.1)), "si los dos contestan lo mismo, no se menciona el año");
+      }
+      const dict = (extra, hoy = "2026-12-26") => Dsal.armarEntrada({ fila: filaSal(extra), perfil: con([285]), perfilId: "prodiac", texto: pliegoSal, version: {}, hoy }).perfil;
+      assert.deepStrictEqual([dict(enObservaciones).smmlv_vigente, dict(enObservaciones, "2027-01-05").smmlv_vigente], [S26, S27], "de un borrador manda el día en que se arma el dictamen, no el reloj del servidor");
+      const [dX, d27, dB] = [dict(queCruza), dict(deEnero), dict(enObservaciones)];
+      assert.deepStrictEqual([dX.smmlv_vigente, dX.smmlv_al_cierre, d27.smmlv_vigente, d27.smmlv_al_cierre], [S26, S27, S27, undefined], "el dictamen recibe el del año del pliego, y el del cierre solo si cruza");
+      const [viejo, deManana] = [dict({ fecha_de_publicacion_fase_3: f0("2024-11-20"), fecha_cierre: f0("2024-12-20") }), dict({ ...enObservaciones, fecha_cierre: f0("2028-03-10") }, "2028-01-10")].map((d) => d.origen_smmlv);
+      assert.ok(/^salario mínimo mensual de 2025 \(Decreto 1572 de 2024\), el más cercano que tiene la aplicación: falta el de 2024, que es el del año en que se publicó el pliego$/.test(viejo) && (Sal.TABLA[2028] || /^salario mínimo mensual de 2027 .*: falta el de 2028, que es el de hoy: el pliego definitivo todavía no sale$/.test(deManana)), `MUTACIÓN: presentaba el de otro año como «el del año en que se publicó el pliego» → ${viejo} · ${deManana}`);
+      assert.ok(/2027 \(Decreto 1985 de 2026\), el del año en que se publicó el pliego$/.test(d27.origen_smmlv) && /el pliego definitivo todavía no sale$/.test(dB.origen_smmlv) && /es \$1\.927\.746 \(Decreto 1985 de 2026\)/.test(dX.nota_smmlv), `con su decreto y su motivo: ${d27.origen_smmlv} · ${dB.origen_smmlv} · ${dX.nota_smmlv}`);
+    }
+
+    /* (4a) LOS DICTÁMENES GUARDADOS NO SE PIERDEN. La clave de la memoria lleva el perfil entero: con la frase nueva de
+       `origen_smmlv` habrían dejado de salir todos el día del despliegue. La clave se calcula aquí a mano con el perfil
+       como lo armaba la versión anterior; entran las cifras y no lo que solo se dice */
+    {
+      const Dsal = require("../lib/dictamen.js"), Rsal = require("../lib/dictamen_reglas.js");
+      const texto = "\f22\nExperiencia general: el proponente debe acreditar experiencia por un valor igual o superior a 500 SMMLV.\n";
+      const empresa = { ...PerfSal.prodiac, id: "prueba_salario", nombre: "Prueba", expSMMLV: 285, expSeg72MayoresSMMLV: [285, 100] };
+      const entrada = (extra) => Dsal.armarEntrada({ fila: filaSal(extra), perfil: empresa, perfilId: "prodiac", texto, version: {}, hoy: "2026-12-26" });
+      const clave = (perfilEntrada, fila) => Dsal.claveCache({ hashTexto: "t", modelo: "sesion", esfuerzo: "alto", perfilEntrada, fila });
+      const sha = (s) => require("crypto").createHash("sha256").update(s).digest("hex");
+      const comoAntes = (p, fila) => {
+        const viejo = Object.fromEntries(Object.entries(p).filter(([k]) => !["smmlv_al_cierre", "nota_smmlv"].includes(k)).map(([k, v]) => [k, k === "origen_smmlv" ? "salario mínimo mensual legal vigente configurado en la aplicación" : v]));
+        return sha(["t", Dsal.hashPrompt(), Dsal.hashConstantes(), "sesion", "alto", sha(JSON.stringify(viejo)), Dsal.selloFila(fila)].join("|")).slice(0, 16);
+      };
+      for (const extra of [deDiciembre, queCruza, enObservaciones]) {
+        const p = entrada(extra).perfil, f = filaSal(extra);
+        assert.strictEqual(clave(p, f), comoAntes(p, f), "un dictamen guardado antes del cambio se sigue encontrando (MUTACIÓN: con la frase nueva en la clave se perdían todos)");
+        assert.notStrictEqual(clave({ ...p, smmlv_vigente: S27 }, f), clave(p, f), "y si cambia la CIFRA del salario, no: ese dictamen se hizo con otra cuenta");
+      }
+      assert.strictEqual(clave(null, null), Dsal.claveCache({ hashTexto: "t", modelo: "sesion", esfuerzo: "alto" }), "sin perfil no se cae");
+      /* la nota de los dos años viaja con la lectura, la dice el dictamen por reglas y la verificación no la aparta */
+      const e = entrada(queCruza), leida = e.lecturas_de_la_app.requisitos_numericos.experiencia_smmlv;
+      assert.ok(/^La cuenta de la experiencia es con el salario mínimo de 2027\. Con el de 2026, que pide más, llega con sus 2 mayores contratos \(se piden 299,84 salarios mínimos\)\./.test(leida.nota_del_anio), leida.nota_del_anio);
+      assert.ok(!("nota_del_anio" in entrada(deDiciembre).lecturas_de_la_app.requisitos_numericos.experiencia_smmlv), "sin cruzar el año no hay nota");
+      const v = Dsal.verificarDictamen(Rsal.generarDictamenPorReglas({ entrada: e, texto }), texto, e);
+      assert.ok(v.ok && v.no_verificados.length === 0 && v.dictamen.veredicto === "presentarse_con_reservas" && v.dictamen.requisitos_para_participar.some((r) => /Con el de 2026, que pide más, llega con sus 2 mayores contratos/.test(r.motivo_estado)), `cada cifra de la nota está en la entrada: ${JSON.stringify(v.no_verificados)}`);
+    }
+
+    /* (4b) EL CONSORCIO CON EL REPARTO PACTADO, en el simulador y en la ficha: Helder y PICS con un presupuesto
+       en que su experiencia junta alcanza con el salario del cierre y no con el del pliego. La cláusula pide el
+       40 % a quien aporte la experiencia, y 60/40 la cumple */
+    {
+      const CoSal = require("../lib/consorcio.js");
+      const anios = (x) => RpSal.reglaConLosDosAnios({ dueno: PerfSal.helder, socio: PerfSal.pics, tipoContrato: "Obra" }, Sal.presupuestoEnSalarios(x, sX));
+      let v = null;
+      for (let x = 1e9; x < 2e11 && v == null; x *= 1.01) if (anios(x).regla.estado === "sin_limite" && anios(x).exigente.estado === "imposible") v = Math.round(x);
+      assert.ok(v, "premisa: hay un presupuesto donde el año cambia si los dos juntos llegan");
+      const clausula = "\f27\n4.2.2.2 EXPERIENCIA HABILITANTE\nEn caso de proponentes plurales, el (los) integrante(s) que acredite(n) la experiencia debe(n) contar con una participación mínima del cuarenta (40)% en la estructura plural.\n";
+      const docsC = { indice: { archivos: [], plan: [] }, ilegibles: {}, leidos: { 1: { nombre: "Pliego.pdf", tipo: "pliego", hechos: DpSal.hechosDeTexto(clausula, { tipo: "pliego" }) } } };
+      const par = (a) => [{ perfilId: "helder", participacion: a }, { perfilId: "pics", participacion: 100 - a }];
+      const simulados = [];
+      for (const extra of [queCruza, deEnero, deDiciembre]) simulados.push(await CoSal.simular(redis, { integrantes: par(60), proceso: filaSal({ ...extra, cuantia_cop: v }), documentos: docsC, ahora: NAVIDAD }));
+      const [simX] = simulados, claX = simX.participacion_pliego[0];
+      assert.deepStrictEqual(simulados.map((r) => [r.participacion_pliego[0].estado, "nota_del_anio" in r]), [["revisar", true], ["cumple", false], ["cumple", false]], "el simulador deja la cláusula en ámbar solo cuando el proceso cruza de año y el año cambia la respuesta");
+      assert.ok(claX.frase === "Con 60/40 depende del salario mínimo con que la entidad pase el presupuesto: con el de 2027, cumple; con el de 2026, la experiencia de los dos no alcanza. Lo que pide: quien aporte experiencia, con al menos el 40 % de participación." && claX.pagina === 27, JSON.stringify(claX));
+      assert.ok(simX.nota_del_anio === `${claX.frase} ${Sal.fraseDosSalarios(sX)}` && simX.advertencias[0] === simX.nota_del_anio && simX.veredicto_reparto.dudas.includes("con el salario mínimo de qué año pasa la entidad el presupuesto (la participación depende de eso)") && !simulados.slice(1).some((r) => /salario mínimo/.test(JSON.stringify(r.veredicto_reparto))), JSON.stringify([simX.nota_del_anio, simX.veredicto_reparto]));
+      /* …y LLEGA A LA PANTALLA, con la función real que la pinta: el servidor la mandaba y la vista solo dejaba pasar las
+         advertencias que dijeran «porcentaje mínimo» */
+      {
+        const { htmlResultadoSocio } = appEnVm(["htmlResultadoSocio"]);
+        const vista = (r) => htmlResultadoSocio("CO1.REQ.SAL", { ...r, recomendacion: null }, { nombre: "PICS" }, 40);
+        assert.ok(vista(simX).includes(`data-reparto-anio>${simX.nota_del_anio}</p>`), `la nota se pinta tal cual: ${(vista(simX).match(/<p[^>]*data-reparto-anio[\s\S]*?<\/p>/) || ["(nada)"])[0]}`);
+        assert.ok(!/data-reparto-anio/.test(vista(simulados[1])) && !/data-reparto-anio/.test(htmlResultadoSocio("CO1.REQ.SAL", { ...simX, recomendacion: { suya: 60, del_socio: 40, frase: "x", avisos: ["y"] } }, { nombre: "PICS" }, 40)), "sin nota no se pinta nada; con la recomendación, sus avisos ya lo dicen");
+      }
+      /* …y la RECOMENDACIÓN del mismo simulador se mide con los dos del proceso, no con el de hoy */
+      for (const [extra, avisa] of [[queCruza, true], [deEnero, false]]) {
+        const r = await CoSal.recomendarReparto(redis, { dueno: "helder", socio: "pics", proceso: filaSal({ ...extra, cuantia_cop: v, anticipo_pct: 50, duracion: "24" }), ahora: NAVIDAD });
+        assert.ok(r.ok && r.recomendacion.suya != null && /solo sirve si la entidad pasa el presupuesto con el salario mínimo de 2027; con el de 2026 no sirve ningún reparto/.test(r.recomendacion.frase) === avisa, `la recomendación dice de qué salario depende, y solo si depende → ${JSON.stringify(r.recomendacion || r).slice(0, 500)}`);
+      }
+      const enFicha = (a, s, cambio = {}, documentos = docsC, x = v) => {
+        const c = CoSal.derivarConsorcio("cons_salario", "Consorcio de prueba", par(a));
+        const perfilObj = { ...c, integrantes: c.integrantes.map((i) => ({ ...i, perfil: { ...i.perfil, ...cambio } })) };
+        return DpSal.loQueDicen(documentos, { perfilObj, presupuestoCOP: x, tipoContrato: "Obra", salarios: s }).hechos.find((h) => h.clave === "participacion_minima");
+      };
+      const ficha = (...a) => enFicha(...a).reparto;
+      assert.deepStrictEqual([ficha(60, s27), ficha(60, sX), ficha(70, s27), ficha(70, sX)], ["cumple", "revisar", "no_cumple", "no_cumple"], "un «cumple» que depende del año se confirma; un «no cumple» con el que menos pide lo es con los dos");
+      assert.ok(enFicha(60, sX).texto.includes(`${claX.frase} ${Sal.fraseDosSalarios(sX)}`) && !/unas entidades/.test(enFicha(60, s27).texto + enFicha(70, sX).texto), `la ficha decía «cumple» en ámbar, sin una palabra del año: ${enFicha(60, sX).texto}`);
+      assert.strictEqual(ficha(70, s27, { expSMMLV: null, expSeg72SMMLV: null, expSeg72MayoresSMMLV: null }), "revisar", "sin la experiencia de los dos no se sabe quién la aporta: ni «no cumple»");
+      /* …y con lo que de verdad pide el pliego: solo los contratos con SUS códigos, y los porcentajes de SU tabla.
+         El código se busca en los registros de los dos: uno con el que la experiencia solo la pone la socia */
+      const codigosSal = (c) => `\f41\nLos Contratos aportados para efectos de acreditación de la experiencia requerida deben estar clasificados en alguno de los siguientes códigos:\n${c}\nServicios\n`;
+      const con = (texto) => ({ ...docsC, leidos: { 1: { nombre: "Pliego.pdf", tipo: "pliego", hechos: DpSal.hechosDeTexto(clausula + texto, { tipo: "pliego" }) } } });
+      const estadoCon = (documentos, x) => RpSal.reglaExperiencia({ dueno: PerfSal.helder, socio: PerfSal.pics, tipoContrato: "Obra", presupuestoSMMLV: x / S27, codigos: DpSal.participacionDe(documentos).codigos || null }).estado;
+      const deLaSocia = [...PerfSal.pics.unspsc].map((c) => con(codigosSal(String(c).padEnd(8, "0")))).find((d) => estadoCon(d, 2e9) === "dueno_hasta_10");
+      assert.ok(deLaSocia && estadoCon(docsC, 2e9) === "sin_limite", "premisa: con 2.000 millones los dos pueden aportar, salvo con ese código");
+      const medida = async (documentos, x) => (await CoSal.simular(redis, { integrantes: par(60), proceso: filaSal({ ...deEnero, cuantia_cop: x }), documentos, ahora: NAVIDAD })).participacion_pliego_regla;
+      const tabla = "\f37\nNúmero de contratos con los Valor mínimo a certificar\ncuales el Proponente cumple (como % del Presupuesto Oficial de obra\nla experiencia acreditada expresado en SMMLV)\nDe 1 hasta 2 300%\nDe 3 hasta 4 400%\nHasta 5 500%\n";
+      assert.deepStrictEqual([await medida(docsC, 2e9), await medida(deLaSocia, 2e9), await medida(docsC, v), await medida(con(tabla), v)], ["sin_limite", "dueno_hasta_10", "sin_limite", "imposible"], "el simulador mide con los códigos y con la tabla del pliego (MUTACIÓN: sin ellos, «los dos pueden aportar»)");
+      assert.deepStrictEqual([ficha(60, s27, {}, docsC, 2e9), ficha(60, s27, {}, deLaSocia, 2e9)], ["cumple", "revisar"], "y la ficha, con los códigos");
+      /* el consejo que quedó guardado con el proceso, contra los códigos del pliego: solo se desmiente si no
+         alcanza con ninguno de los dos salarios */
+      const contra = (extra, x) => require("../lib/handlers/perfil/seguimiento.js").socioFrenteAlPliego({ recomendacion: { tipo: "solo" } }, filaSal({ ...extra, cuantia_cop: x }), deHelder);
+      const deHelder = con(codigosSal("72103300")); let vS = null;
+      for (let x = 1e8; x < 2e11 && vS == null; x *= 1.01) if (contra(deDiciembre, x) && !contra(deEnero, x)) vS = Math.round(x);
+      assert.ok(vS && contra(deDiciembre, vS) && !contra(queCruza, vS) && contra(queCruza, 2e11), "MUTACIÓN: con el salario que más pide, el consejo se desmentía por el año");
+    }
+
+    /* (5) EL REPARTO: se recomienda con el salario que más pide; si con ese no hay ninguno y con el otro sí,
+       se recomienda con el otro y se avisa. Siete contratos de 100 cada uno, ante 380 salarios de 2027
+       (418 de 2026): el 150 % son 570 y 628, y juntos llegan a 600 */
+    {
+      const de100 = (id) => ({ ...PerfSal.prodiac, id, nombre: id, expSMMLV: 100, expSeg72MayoresSMMLV: Array(7).fill(100) });
+      const v = 380 * S27;
+      const frontera = (salarios) => RpSal.fronteraReparto({ dueno: de100("A"), socio: de100("B"), presupuestoCOP: v, tipoContrato: "Obra", salarios });
+      const [r26, rX, r27] = [s26, sX, s27].map(frontera);
+      assert.deepStrictEqual([r26, rX, r27].map((r) => r.suya_maxima), [null, 99, 99], "con el de 2026 no hay reparto; si cruza, se recomienda con el de 2027");
+      const avisos = (r) => r.avisos.filter((a) => /unas entidades/.test(a));
+      assert.deepStrictEqual([r26, rX, r27].map((r) => avisos(r).length), [0, 1, 0]);
+      assert.ok(rX.frase === `${r27.frase} Ojo: solo sirve si la entidad pasa el presupuesto con el salario mínimo de 2027; con el de 2026 no sirve ningún reparto.` && avisos(rX)[0].endsWith("Este reparto se midió con el de 2027, que pide menos."), `${rX.frase} · ${avisos(rX)[0]}`);
+      /* LA RECOMENDACIÓN NUNCA CAMBIA CON EL AÑO EN SILENCIO, y se compara con lo que daría cada año por separado. Tres defectos
+         de la revisión adversaria salían de mirar el estado de la regla y no la respuesta: «ningún reparto» donde con el otro
+         año sí lo había (lo impedía una cláusula, no la experiencia), y repartos distintos sin una palabra. 1.500 casos con
+         semilla fija: dos listas de contratos al azar, una cláusula distinta en cada uno y el presupuesto cerca de donde la
+         regla cambia (lo que suman los dos, o uno, frente al 100 %, el 50 % o el 5 % de lo exigido) */
+      {
+        const [cada30, aporta40, mayor60] = [{ forma: "cada_integrante", porcentaje: 30 }, { forma: "aporta_experiencia", porcentaje: 40 }, { forma: "aporta_experiencia", porcentaje: 60 }];
+        let sem = 27122026;
+        const al = () => { sem = (sem * 1103515245 + 12345) % 2147483648; return sem / 2147483648; };
+        const cuenta = { iguales: 0, distintas: 0, sin26: 0, clausulaDistinta: 0 };
+        for (let i = 0; i < 1500; i++) {
+          const lista = () => Array.from({ length: 1 + Math.floor(al() * 7) }, () => Math.round(10 ** (1 + 3 * al()))).sort((a, b) => b - a);
+          const [dueno, socio] = ["A", "B"].map((id) => ({ ...de100(id), expSeg72MayoresSMMLV: lista() }));
+          const clausulas = [[cada30], [aporta40], [mayor60], [cada30, aporta40], []][i % 5];
+          const [sA, sB] = [dueno, socio].map((p) => p.expSeg72MayoresSMMLV.reduce((a, b) => a + b, 0)), de = (xs) => xs[Math.floor(al() * xs.length)];
+          const cop = S27 * (de([sA + sB, sA, sB, sA / 0.5, sB / 0.5, sA / 0.05, sB / 0.05]) / de([0.75, 1.2, 1.5])) * (0.9 + 0.2 * al());
+          const con = (salarios) => RpSal.fronteraReparto({ dueno, socio, presupuestoCOP: cop, tipoContrato: "Obra", salarios, pliego: { clausulas } });
+          const [a26, aX, a27] = [s26, sX, s27].map(con), que = `caso ${i}: ${JSON.stringify([dueno.expSeg72MayoresSMMLV, socio.expSeg72MayoresSMMLV, Math.round(cop), clausulas])}`;
+          assert.strictEqual(aX.suya_maxima, a26.suya_maxima != null ? a26.suya_maxima : a27.suya_maxima, `${que}: se recomienda con el que más pide, y con el otro solo si con ese no hay ninguno`);
+          const igual = JSON.stringify([a26.suya_maxima, a26.frase, a26.avisos]) === JSON.stringify([a27.suya_maxima, a27.frase, a27.avisos]);
+          assert.strictEqual(avisos(aX).length, igual ? 0 : 1, `${que}: el año se dice si cambia lo que el dueño lee, y solo entonces`);
+          if (!igual && a26.suya_maxima != null) assert.strictEqual((/podría quedarse hasta con el (\d+) %/.exec(avisos(aX)[0]) || [])[1], a27.suya_maxima > a26.suya_maxima ? String(a27.suya_maxima) : undefined, `${que}: «podría quedarse con más» solo si es más → ${avisos(aX)[0]}`);
+          if (!igual) assert.strictEqual(/Pregúntele a la entidad con cuál lo hace\./.test(avisos(aX)[0]), a27.suya_maxima != null, `${que}: se manda a preguntar si la respuesta cambia algo`);
+          cuenta[igual ? "iguales" : "distintas"]++;
+          if (a26.suya_maxima == null && a27.suya_maxima != null) { cuenta.sin26++; assert.ok(/Ojo: solo sirve si la entidad pasa el presupuesto con el salario mínimo de 2027/.test(aX.frase), que); }
+          /* y cada cláusula, contra un reparto cualquiera: «cumple» o «no cumple» solo si lo contesta con los dos años */
+          const suya = de([8, 30, 40, 45, 50, 60, 65, 70, 92]), datos = { dueno, socio, tipoContrato: "Obra" };
+          const { regla, exigente } = RpSal.reglaConLosDosAnios(datos, Sal.presupuestoEnSalarios(cop, sX));
+          const cada = (r) => RpSal.clausulasEnReparto({ clausulas, regla: r, suya });
+          const [menos, mas] = [cada(regla), cada(exigente)];
+          RpSal.clausulasConLosDosAnios({ clausulas, regla, exigente, salarios: sX, suya }).forEach((j, n) => {
+            const b = mas.length === menos.length ? mas[n].estado : "revisar";
+            if (j.estado === "no_cumple") assert.strictEqual(menos[n].estado, "no_cumple", `${que}: un «no» solo con el que menos pide`);
+            if (j.estado === "cumple") assert.ok(menos[n].estado === "cumple" && b === "cumple" && (exigente.estado !== "imposible" || regla.estado === "imposible"), `${que} ${suya}: «cumple» con uno y «${b}» con el otro`);
+            if (j.cambia_con_el_anio) { cuenta.clausulaDistinta++; assert.ok(j.estado === "revisar" && /con el de 2027, .*; con el de 2026, /.test(j.frase), `${que}: ${j.frase}`); }
+          });
+        }
+        assert.ok(cuenta.iguales > 200 && cuenta.distintas > 200 && cuenta.sin26 > 20 && cuenta.clausulaDistinta > 20, `premisa: los casos ejercitan las tres respuestas: ${JSON.stringify(cuenta)}`);
+      }
+      /* «cumple solo si la aporta usted» sigue siendo verdad cuando usted es el único que puede: no se avisa del año por eso */
+      {
+        const c40 = [{ forma: "aporta_experiencia", porcentaje: 40 }], quien = (ambos, solo_dueno, solo_socio) => ({ estado: "x", posibles: { ambos, solo_dueno, solo_socio } });
+        const con = (regla, exigente, suya) => RpSal.clausulasConLosDosAnios({ clausulas: c40, regla, exigente, salarios: sX, suya, nombres: ["Helder", "PICS"] })[0];
+        const mismo = con(quien(true, true, false), quien(false, true, false), 92), otro = con(quien(true, true, false), quien(true, false, false), 92);
+        assert.ok(mismo.estado === "depende" && !mismo.cambia_con_el_anio && /la aporta solo Helder/.test(mismo.frase), JSON.stringify(mismo));
+        assert.ok(otro.estado === "revisar" && otro.cambia_con_el_anio && /con el de 2027, cumple solo si la experiencia la aporta solo Helder; con el de 2026, no cumple\./.test(otro.frase), JSON.stringify(otro));
+        // cumple con los dos aunque con el que más pide quede una sola manera de aportarla: es un «cumple», no un «revisar»
+        const menosManeras = con(quien(true, true, false), quien(true, false, false), 60); assert.ok(menosManeras.estado === "cumple" && !menosManeras.cambia_con_el_anio, JSON.stringify(menosManeras));
+        // sin reparto que juzgar no hay cláusulas, y sin la regla del otro salario se contesta con la que hay
+        assert.deepStrictEqual([RpSal.clausulasConLosDosAnios({ clausulas: c40, regla: quien(true, true, false), exigente: quien(false, false, false), salarios: sX, suya: 100 }), RpSal.clausulasConLosDosAnios({ clausulas: c40, regla: quien(true, false, false), suya: 60 }).map((c) => c.estado)], [[], ["cumple"]]);
+        // sin presupuesto no hay regla que valga: «sin dato», no la de una obra de un salario mínimo
+        const { regla, exigente } = RpSal.reglaConLosDosAnios({ dueno: PerfSal.helder, socio: PerfSal.pics, tipoContrato: "Obra" }, Sal.presupuestoEnSalarios(null, sX));
+        assert.deepStrictEqual([regla.estado, regla.motivo, exigente], ["sin_dato", "el proceso no publica presupuesto", regla]);
+      }
+      /* PROPIEDAD, con 600 casos al azar de semilla fija: lo que se puede con el salario que más pide se
+         puede con el otro. De ella depende que el reparto recomendado sea seguro */
+      let semilla = 20261226, permitidos = 0, distintos = 0;
+      const azar = () => { semilla = (semilla * 1103515245 + 12345) % 2147483648; return semilla / 2147483648; };
+      for (let i = 0; i < 600; i++) {
+        const lista = () => Array.from({ length: 1 + Math.floor(azar() * 7) }, () => Math.round(10 ** (1 + 3 * azar()))).sort((a, b) => b - a);
+        const [a, b] = [de100("A"), de100("B")].map((p) => ({ ...p, expSeg72MayoresSMMLV: lista() }));
+        const q = RpSal.reglaConLosDosAnios({ dueno: a, socio: b, tipoContrato: "Obra" }, Sal.presupuestoEnSalarios(1e8 * 10 ** (2.5 * azar()), sX));
+        if (q.exigente.posibles) for (const modo of ["ambos", "solo_dueno", "solo_socio"]) if (q.exigente.posibles[modo]) { permitidos++; assert.ok(q.regla.posibles && q.regla.posibles[modo], `caso ${i}: «${modo}» vale con el que más pide y no con el otro`); }
+        if (q.regla.estado !== q.exigente.estado) distintos++;
+      }
+      assert.ok(permitidos > 300 && distintos > 5, `premisa: los casos ejercitan la regla (${permitidos} permisos, ${distintos} donde el año cambia la respuesta)`);
+      // la columna del rango de la Matriz 2: si los dos años caen en columnas distintas, se confirma
+      const rango = { valores: [1.3, 1.4], limite_rango_smmlv: 40000 };
+      const columna = (...presupuestos) => { const r = DfSal.valorSegunRango(rango, ...presupuestos); return r && r.rango; };
+      assert.deepStrictEqual([columna(38000, 42000), columna(38000, 39990), columna(38000, 36000), columna(42000, 46000), columna(38000)], [null, null, 1, 2, 1], "en columnas distintas, o con uno de los dos pegado al límite, no se elige");
+    }
+
+    /* (6) LO QUE SE PAGA HOY: la hora de mano de obra, el prompt de precios y el contrato escrito en pesos.
+       El reloj de la prueba se pone a los dos lados del 1 de enero */
+    {
+      const Par = require("../lib/parametros.js"), IaSal = require("../lib/apu/precios_ia.js");
+      const [nochevieja, anioNuevo] = ["2026-12-31T23:30:00-05:00", "2027-01-01T00:30:00-05:00"];
+      const lee = () => ({ salario: Par.DEFAULTS.smmlv, auxilio: Par.DEFAULTS.auxilioTransporte, vigencia: Par.DEFAULTS.vigencia, ia: IaSal.contextoDe({}).salario_minimo_cop, mes: IaSal.contextoDe({}).fecha_precios, nota: Par.VERIFICACION.smmlv, notaAux: Par.VERIFICACION.auxilioTransporte });
+      const antes = conReloj(nochevieja, lee), despues = conReloj(anioNuevo, lee);
+      assert.deepStrictEqual([antes.salario, antes.auxilio, antes.vigencia, antes.ia, antes.mes], [S26, 249095, "2026-07-15", S26, "diciembre de 2026"], "MUTACIÓN: con el reloj del servidor, la última noche del año decía «enero de 2027» con el salario de 2026");
+      assert.deepStrictEqual([despues.salario, despues.auxilio, despues.vigencia, despues.ia, despues.mes], [S27, 294254, "2027-01-01", S27, "enero de 2027"]);
+      assert.ok(despues.nota.estado === "verificado" && /^Decreto 1985 de 2026: \$1\.927\.746 desde el 1-ene-2027/.test(despues.nota.fuente) && /^Decreto 1986 de 2026: \$294\.254/.test(despues.notaAux.fuente), JSON.stringify([despues.nota, despues.notaAux]));
+      const sinTabla = conReloj(`${ultimo + 1}-02-01T12:00:00-05:00`, lee);
+      assert.ok(sinTabla.salario === Sal.TABLA[ultimo].salario && sinTabla.nota.estado === "supuesto" && new RegExp(`todavía no tiene el decreto de ${ultimo + 1}`).test(sinTabla.nota.fuente), `sin el decreto del año, la etiqueta deja de decir «verificado»: ${JSON.stringify(sinTabla.nota)}`);
+      // lo que el dueño guardó en 2026 no lo congela en 2026, y lo que paga por encima del mínimo se respeta
+      const guardado = conReloj(nochevieja, () => ({ ...Par.DEFAULTS }));
+      const redisCon = (p) => ({ get: async () => JSON.stringify({ parametros: p, guardado_el: "2026-08-20T12:00:00.000Z" }) });
+      const leidoAntes = await conReloj(nochevieja, () => Par.leer(redisCon(guardado)));
+      assert.deepStrictEqual([leidoAntes.parametros.smmlv, leidoAntes.aviso], [S26, null]);
+      const leidoDespues = await conReloj(anioNuevo, () => Par.leer(redisCon(guardado)));
+      assert.deepStrictEqual([leidoDespues.parametros.smmlv, leidoDespues.parametros.auxilioTransporte, leidoDespues.parametros.vigencia], [S27, 294254, "2027-01-01"], "MUTACIÓN: lo guardado en 2026 seguía mandando en 2027, por debajo del mínimo legal");
+      assert.ok(/el salario mínimo \(\$1\.750\.905; hoy es \$1\.927\.746, Decreto 1985 de 2026\) y el auxilio de transporte \(\$249\.095; hoy es \$294\.254, Decreto 1986 de 2026\)/.test(leidoDespues.aviso) && /guarde de nuevo/.test(leidoDespues.aviso), leidoDespues.aviso);
+      const sinDecreto = await conReloj(`${ultimo + 1}-02-01T12:00:00-05:00`, () => Par.leer(redisCon(guardado)));
+      assert.ok(new RegExp(`el salario mínimo \\(\\$1\\.750\\.905; el último que tiene la aplicación es el de ${ultimo}, \\$`).test(sinDecreto.aviso) && !/hoy/.test(sinDecreto.aviso), `sin el decreto del año no se dice «hoy es»: ${sinDecreto.aviso}`);
+      const pagaMas = await conReloj(anioNuevo, () => Par.leer(redisCon({ ...guardado, smmlv: 2100000, auxilioTransporte: 300000 })));
+      assert.deepStrictEqual([pagaMas.parametros.smmlv, pagaMas.parametros.auxilioTransporte, pagaMas.aviso], [2100000, 300000, null], "un salario por encima del mínimo es lo que la empresa paga: se respeta");
+      // y el aviso llega a la pantalla «Mi empresa»: el endpoint real y la función real que carga el formulario
+      {
+        const previo = await redis.get(Par.CLAVE), pide = () => conReloj(anioNuevo, () => invocar(require("../lib/handlers/apu/editor.js"), "/api/apu?accion=parametros"));
+        const conGuardado = async (texto) => { await redis.set(Par.CLAVE, texto); return (await pide()).cuerpo; };
+        let viejo, alDia, roto;
+        try {
+          viejo = await conGuardado(JSON.stringify({ parametros: guardado, guardado_el: "2026-08-20T12:00:00.000Z" }));
+          alDia = await conGuardado(JSON.stringify({ parametros: conReloj(anioNuevo, () => ({ ...Par.DEFAULTS })), guardado_el: "2027-01-01T12:00:00.000Z" }));
+          roto = await conGuardado("{roto");
+        } finally { if (previo == null) await redis.del(Par.CLAVE); else await redis.set(Par.CLAVE, typeof previo === "string" ? previo : JSON.stringify(previo)); }
+        assert.deepStrictEqual([viejo.fuente, viejo.aviso, alDia.fuente, alDia.aviso, roto.fuente], ["redis", leidoDespues.aviso, "redis", null, "defaults"], "el endpoint avisa de lo guardado con otro año, y solo entonces");
+        assert.ok(roto.aviso && roto.aviso !== leidoDespues.aviso, `lo que no se pudo leer también se dice: ${roto.aviso}`);
+        const appSal = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8"), iCar = appSal.indexOf("  async function cargarParametrosAdmin() {");
+        assert.ok(iCar > 0, "la función que carga el formulario de parámetros sigue en la pantalla");
+        const pantalla = async (respuesta) => {
+          const dichos = [];
+          await new Function("vistaVisitanteActiva", "$", "fetch", "msgPar", "pintarParametrosForm", `let PARAMETROS = null;\n${appSal.slice(iCar, appSal.indexOf("\n  }\n", iCar) + 4)}\nreturn cargarParametrosAdmin();`)(
+            false, () => ({}), async () => ({ json: async () => respuesta }), (texto) => dichos.push(texto), () => {});
+          return dichos;
+        };
+        assert.deepStrictEqual([await pantalla(viejo), await pantalla(alDia), await pantalla(roto)], [[leidoDespues.aviso], [], []], "la pantalla lo dice al abrir el formulario");
+      }
+      const Man = require("../lib/perfil_manual.js");
+      const aMano = (unidad, mayorContrato) => conReloj(anioNuevo, () => Man.configDesdeManual({ patrimonio: 2e8, mayorContrato, unidad, actividad: "vias" })).config.experiencia_smmlv;
+      assert.deepStrictEqual([aMano("COP", S27 * 640), aMano("SMMLV", 640)], [640, 640], "los tres datos a mano: en pesos o en salarios mínimos dan la misma experiencia");
+      /* la casilla que completa el certificado recibe el contrato en salarios mínimos o en pesos, por el endpoint real */
+      {
+        const rupSinExperiencia = ["CAMARA DE COMERCIO DE IBAGUE", "CERTIFICADO DEL REGISTRO UNICO DE PROPONENTES - RUP", "RAZON SOCIAL: SALARIO DE PRUEBA S.A.S.", "NIT: 901234567-8", "INFORMACION FINANCIERA A 31 DE DICIEMBRE DE 2025",
+          "INDICE DE LIQUIDEZ\t3,25", "INDICE DE ENDEUDAMIENTO\t35,00%", "PATRIMONIO\t$ 850.000.000", "UTILIDAD OPERACIONAL\t$ 120.000.000", "CLASIFICACION DE BIENES Y SERVICIOS - UNSPSC", "SEGMENTO\tFAMILIA\tCLASE\tPRODUCTO", "72\t14\t10\t00"].join("\n");
+        const guardada = async (experiencia_smmlv) => {
+          const r = await invocarPost(require("../lib/handlers/perfil/entrada.js"), "/api/perfil?op=diagnostico", { texto: rupSinExperiencia, completar: { experiencia_smmlv } });
+          assert.ok(r.status === 200 && r.cuerpo.perfil_id, JSON.stringify(r.cuerpo).slice(0, 300));
+          const p = require("../lib/almacen.js").descomprimir(await redis.get(`config:perfiles:${r.cuerpo.perfil_id}`));
+          return [p.perfil.experiencia_smmlv, p.perfil.tope_smmlv];
+        };
+        assert.deepStrictEqual([await guardada(900.5), await guardada(100000), await guardada(1250.25 * Sal.smmlvHoy())], [[900.5, 1801], [100000, 200000], [1250.25, 2501]], "por encima de 100.000 son pesos y se pasan con el salario de hoy");
+        // la pantalla manda la cifra como se escribió: si también la convirtiera, dos salarios distintos la pasarían dos veces
+        const onbSal = fs.readFileSync(path.join(__dirname, "..", "public", "onboarding.js"), "utf8"), iEnv = onbSal.indexOf("  async function enviarCompletar(ev) {"), enviados = [];
+        assert.ok(iEnv > 0, "la función que envía el dato que falta sigue en la pantalla");
+        const enviarCompletar = new Function("$", "enviarEntrada", "contextoCompletar", "mensaje", "ocupado", "progreso", "manejarRespuesta", "esc", "mostrarManual",
+          `let enviando = false;\n${onbSal.slice(iEnv, onbSal.indexOf("\n  }\n", iEnv) + 4)}\nreturn enviarCompletar;`)(() => ({ value: "2410000000" }), async (c) => { enviados.push(c); return {}; }, { texto: "RUP", origen: "pdf", campo: "experiencia_smmlv", completar: { patrimonio: 5 } }, (...a) => { if (a[1] === "error") throw new Error(a[0]); }, () => {}, () => {}, () => {}, String, () => {});
+        await enviarCompletar();
+        assert.deepStrictEqual(enviados, [{ texto: "RUP", origen: "pdf", completar: { patrimonio: 5, experiencia_smmlv: 2410000000 } }], "MUTACIÓN: la pantalla dividía por el salario mínimo de 2026 escrito a mano");
+      }
+      /* el tope que el dueño fija en salarios mínimos se compara en pesos de hoy */
+      {
+        const RupSal = require("../lib/rup.js");
+        for (const [cuando, salario] of [[nochevieja, S26], [anioNuevo, S27]]) assert.deepStrictEqual(conReloj(cuando, () => [RupSal.topeEnPesos({ topeSMMLV: 1000 }), RupSal.topeEnPesos({ topeSMMLV: null })]), [1000 * salario, null], "mil salarios mínimos de tope; sin tope declarado, ninguno");
+      }
+      assert.deepStrictEqual([conReloj(nochevieja, () => Man.enSalariosDeHoy(S26 * 100)), conReloj(anioNuevo, () => Man.enSalariosDeHoy(S27 * 100))], [100, 100], "un contrato escrito en pesos se pasa con el salario de hoy");
+    }
+
+    /* (7) CENSOS. La cifra vive en un solo archivo, y quien juzga un PROCESO dice con qué salario */
+    {
+      const raizSal = path.join(__dirname, "..");
+      const fuentes = (dir) => fs.readdirSync(path.join(raizSal, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === "vendor" ? [] : fuentes(`${dir}/${e.name}`)) : /\.(js|html)$/.test(e.name) ? [`${dir}/${e.name}`] : []));
+      const todas = ["lib", "api", "public", "tools", "scripts"].filter((d) => fs.existsSync(path.join(raizSal, d))).flatMap(fuentes);
+      assert.ok(todas.length > 150, `el censo recorre el árbol: ${todas.length} archivos`);
+      // lib/parametros conserva la historia judicial del decreto de 2026 en una nota: es texto, no la cifra que se usa
+      const PERMITIDAS = { "lib/salario_minimo.js": "la tabla", "lib/parametros.js": "la nota del decreto de 2026" };
+      const cifras = Sal.ANIOS.flatMap((a) => [Sal.TABLA[a].salario, Sal.TABLA[a].auxilio]).filter((n) => n % 1000).flatMap((n) => [String(n), n.toLocaleString("es-CO"), String(n).replace(/\B(?=(\d{3})+$)/g, "_")]);
+      const conCifra = todas.filter((f) => { const t = fs.readFileSync(path.join(raizSal, f), "utf8"); return cifras.some((c) => t.includes(c)); });
+      assert.deepStrictEqual(conCifra.sort(), Object.keys(PERMITIDAS).sort(), "el salario mínimo se escribe en lib/salario_minimo.js y en ningún otro sitio");
+      const codigoParametros = sinComentarios(fs.readFileSync(path.join(raizSal, "lib/parametros.js"), "utf8")).replace(/const NOTA_(SMMLV|AUXILIO) = [\s\S]*?\}\);/g, "");
+      assert.ok(!cifras.some((c) => codigoParametros.includes(c)), "en lib/parametros.js la cifra solo está dentro de las dos notas");
+      /* cada llamada que mide un proceso lleva su salario: los argumentos se leen con los paréntesis balanceados */
+      const llamadas = (src, nombre) => {
+        const out = [], re = new RegExp(`(?<![\\w$])${nombre}\\(`, "g");
+        for (let m; (m = re.exec(src));) {
+          if (/function\s+$/.test(src.slice(Math.max(0, m.index - 12), m.index))) continue;
+          let i = m.index + m[0].length, n = 1;
+          for (; i < src.length && n; i++) n += src[i] === "(" ? 1 : src[i] === ")" ? -1 : 0;
+          out.push(src.slice(m.index, i));
+        }
+        return out;
+      };
+      // sin presupuesto no se convierte nada: solo se leen las cifras del pliego
+      const SIN_SALARIO = ["lib/handlers/perfil/seguimiento.js · loQueDicen(documentos)"];
+      /* cada una con el argumento que de verdad usa: `exigidaSMMLV: …` hacía pasar por buena una llamada a fronteraReparto sin los salarios */
+      const SU_SALARIO = { crp: /salario|smmlv/i, detalleCrp: /salario|smmlv/i, capacidadEnAlgunReparto: /\bsmmlv: ?salarioDelPliego\(/, fronteraReparto: /\bsalarios: ?\S*salariosDelProceso\(/, loQueDicen: /\bsalarios\b ?[:,}]/ };
+      const vistas = {}, sinDecir = [];
+      for (const f of todas.filter((x) => /^(lib|api)\//.test(x))) {
+        const src = sinComentarios(fs.readFileSync(path.join(raizSal, f), "utf8")).replace(/^\s*\*.*$/gm, "");
+        for (const nombre of Object.keys(SU_SALARIO)) for (const ll of llamadas(src, nombre)) {
+          vistas[nombre] = (vistas[nombre] || 0) + 1;
+          if (!SU_SALARIO[nombre].test(ll) && !SIN_SALARIO.includes(`${f} · ${ll}`)) sinDecir.push(`${f} · ${ll.slice(0, 120)}`);
+        }
+      }
+      assert.deepStrictEqual(sinDecir, [], "quien mide la capacidad o la experiencia de un proceso pasa el salario de SU año (lib/salario_minimo)");
+      assert.ok(Object.keys(SU_SALARIO).every((k) => vistas[k] >= 1), `premisa: el censo encuentra las cinco: ${JSON.stringify(vistas)}`);
+      /* y NADIE JUZGA LA EXPERIENCIA CON UN SOLO AÑO sin declararlo. Las doce fallas que encontró la revisión adversaria
+         eran la misma: alguien preguntaba con un salario y callaba el otro. Quien juzga pasa por `conLosDosSalarios`, o está
+         aquí con su motivo. Se cuenta cuántas veces llama cada archivo: una llamada nueva hay que declararla */
+      const JUZGAN = {
+        experienciaSola: { "lib/diff.js": 1 },                 // dentro de conLosDosSalarios (juicioRequisito)
+        reglaExperiencia: { "lib/reparto.js": 3 },             // reglaConLosDosAnios, fronteraCon (los dos con los dos) y consejoFrenteAlPliego, que solo niega y va con el que menos pide
+        clausulasEnReparto: { "lib/reparto.js": 1 },           // dentro de clausulasConLosDosAnios
+        juzgarClausulas: { "lib/reparto.js": 3 },              // la de clausulasEnReparto y las dos de clausulasConLosDosAnios
+        fronteraCon: { "lib/reparto.js": 1 },                  // dentro de fronteraReparto, con los dos
+        presupuestoEnSalarios: { "lib/reparto.js": 1, "lib/dictamen.js": 1, "lib/consorcio.js": 1, "lib/documentos_proceso.js": 1, "lib/guia_proceso.js": 1, "lib/handlers/perfil/seguimiento.js": 1 }, // el último es el contraste que solo niega
+      };
+      const llaman = Object.fromEntries(Object.keys(JUZGAN).map((k) => [k, {}]));
+      for (const f of todas.filter((x) => /^(lib|api)\//.test(x) && x !== "lib/salario_minimo.js")) {
+        const src = sinComentarios(fs.readFileSync(path.join(raizSal, f), "utf8")).replace(/^\s*\*.*$/gm, "");
+        for (const nombre of Object.keys(JUZGAN)) { const n = llamadas(src, nombre).length; if (n) llaman[nombre][f] = n; }
+      }
+      assert.deepStrictEqual(llaman, JUZGAN, "quien juzga la experiencia lo hace con los dos salarios mínimos, o se declara aquí por qué basta uno");
+    }
+    console.log(`· unidad salario mínimo por año: ${Sal.ANIOS.join(", ")} con su decreto · el cambio entra a la medianoche de Colombia · la capacidad con el del año del pliego en 4 perfiles y en el consorcio · la experiencia con los dos si el proceso cruza de año (ni «cumple» ni «no cumple» si depende de cuál) · reparto monótono en 600 casos · lo guardado en 2026 no se queda en 2026 · la cifra en un solo archivo`);
+  }
+
+  /* ═══ unidad · el laboratorio de investigación (27-dic-2026) ═══
+     Lo que se protege: que el tablero cubra TODO lo que la aplicación ofrece, que las cuentas con que se juzga una
+     mejora sean ciertas, que ninguna consulta lleve un NIT y que la revisión general vea lo que se vence. Medir con
+     datos reales no cabe aquí: eso es `tools/investigacion/medir.js`. */
+  bqLaboratorio: { if (!corre("unidad laboratorio de investigación")) break bqLaboratorio;
+    const lab = (n) => require(`../tools/investigacion/${n}.js`);
+    const TB = lab("tablero"), MT = lab("metricas"), MD = lab("medir"), DT = lab("datos"), RV = lab("revision"), MU = lab("mutar"), BL = lab("bloques");
+    const raizL = path.join(__dirname, ".."), leerL = (rel) => fs.readFileSync(path.join(raizL, rel), "utf8");
+    // (1) el censo: cada operación de api/ tiene dueño, cada prueba su medición y cada archivo existe
+    assert.deepStrictEqual(TB.validar(), [], "tools/investigacion/tablero.json está completo (una operación nueva en api/ necesita dueño ahí)");
+    const T = TB.leer(), L = TB.bitacora(), ops = TB.operaciones(), malo = (x) => TB.validar({ T, L, ops, ...x }).join(" | ");
+    assert.ok(/la operación apu\/nueva no está en el tablero/.test(malo({ ops: [...ops, "apu/nueva"] })), "una operación sin dueño se dice");
+    assert.ok(/la operación pliego\/dictamen no existe/.test(malo({ ops: ops.filter((o) => o !== "pliego/dictamen") })), "y una que se quitó, también");
+    assert.ok(/no tiene ninguna medición guardada/.test(malo({ M: [] })), "una prueba que nadie ha corrido se dice");
+    assert.ok(/repetido.*veredicto «genial» desconocido/.test(malo({ L: [...L, { ...L[0], veredicto: "genial" }] })), "la bitácora no repite ni inventa veredictos");
+    /* cada afirmación del tablero se puede rastrear: con el árbol de antes, estas siete pasaban por buenas */
+    const con = (id, x) => ({ T: { ...T, herramientas: T.herramientas.map((h) => (h.id === id ? { ...h, ...x } : h)) } }), mide = (prueba, id, valor) => ({ M: [...MD.mediciones(), { fecha: "2026-12-27", prueba, titular: "x", cifras: [{ id, que: "x", valor, ideal: 0, n: 9 }] }] });
+    for (const [x, dice, q] of [[con("lista", { codigo: ["lib/no_existe.js"] }), /lib\/no_existe\.js ya no existe/, "un archivo que se movió"], [con("lista", { fuente: "bitácora e999" }), /cita «e999», que no está en la bitácora/, "una fuente inventada"], [con("lista", { fuente: "lo dijo alguien" }), /no nombra una línea de la bitácora ni un archivo/, "una fuente que no se puede abrir"],
+      [con("opcion-de-ganar", { fuente: "bitácora e25" }), /cita «e25», que «s7» corrigió/, "una fuente que otra línea desmintió"], [con("lista", { al: "2026-02-31" }), /un estado medido lleva fecha/, "un día que no existe"], [con("lista", { siguiente: "Leer docs/NO_ESTA.md" }), /cita docs\/NO_ESTA\.md, que no existe/, "un documento que no está"],
+      [con("lista", { orden: T.herramientas.find((h) => h.orden != null && h.id !== "lista").orden }), /el orden \d+ ya lo tiene/, "dos cosas en el mismo puesto"], [con("lista", { gana: null }), /«lista»: lo que sigue, su orden, lo que se gana y lo que cuesta van juntos/, "algo por hacer sin decir qué se gana"],
+      [{ ...con("consorcio", { estado: "bien" }), ...mide("experiencia", "distintos", 3) }, /«consorcio» dice «bien», pero en la última medición/, "un «bien» que la medición desmiente"], [{ ...con("consorcio", { estado: "bien" }), ...mide("experiencia", "distintos", null) }, /«consorcio» dice «bien», pero en la última medición/, "y uno sin dato, que no es cero"]]) assert.ok(dice.test(malo(x)), `${q} se dice → ${malo(x).slice(0, 300)}`);
+    { const F = TB.fichaDe("opcion-de-ganar"), avisa = (de, por) => new RegExp(`${de} · [\\d-]+ · NO USE ESTA CIFRA, la corrigió ${por}:`).test(F); assert.ok(avisa("e25", "s7") && avisa("s7", "s23") && !avisa("s23", "\\w+"), "la ficha avisa cuál cifra ya no vale, y por cuál se cambió"); assert.ok(/Se sale de lo que se acepta en \d+ de sus cifras:\n +· .+, y debería ser 0/.test(F), "y cuáles se salen de la vara, una por una: el total las tapaba"); }
+    /* «bien» lo dice una línea que confirma, no una que encontró un defecto; y una vara que no nombra ninguna cifra no juzga nada */
+    assert.ok(/«precio-minimo» dice «bien» y cita «s26», que dice «defecto»/.test(malo(con("precio-minimo", { fuente: "bitácora s26" }))) && /«precio-minimo» dice «bien» sin citar una línea de la bitácora que lo confirme/.test(malo(con("precio-minimo", { fuente: "lib/apu/piso_techo.js" }))), "un «bien» sin nada que lo confirme se dice");
+    assert.ok(/la prueba «experiencia» tiene una vara para «distintos»/.test(malo({ M: [...MD.mediciones(), { fecha: "2026-12-27", prueba: "experiencia", titular: "x", cifras: [{ id: "otra", que: "x", valor: 0, ideal: 0, n: 9 }] }] })), "una vara suelta se dice");
+    assert.ok(/Se gana: .+\n +Cuesta: /.test(TB.enTexto()), "y lo que sigue se dice con lo que se gana y lo que cuesta");
+    for (const f of ["tablero.json", "bitacora.jsonl", "mediciones.jsonl"]) assert.ok(!/(?<![\d.,-])\d{8,10}(?![\d.,])/.test(leerL(`tools/investigacion/${f}`)), `${f}: el repositorio es público y aquí no va ningún NIT`);
+    assert.ok(TB.fichaDe("lista").includes("Lo que ya se probó") && /LO QUE SIGUE, EN ORDEN/.test(TB.enTexto()), "la ficha y el tablero se imprimen");
+    // (2) las cuentas con que se decide, contra valores hechos a mano
+    const cerca = (a, b, q) => assert.ok(Math.abs(a - b) < 1e-6, `${q}: ${a}, se esperaba ${b}`);
+    cerca(MT.cuantil([4, 1, 3, 2], 0.25), 1.75, "percentil 25 de 1, 2, 3 y 4"); cerca(MT.wilson(8, 10)[0], 0.4901624691, "8 de 10, por lo bajo"); cerca(MT.wilson(8, 10)[1], 0.943317849, "8 de 10, por lo alto");
+    cerca(MT.perdidaCuantil(10, 8, 0.9), 1.8, "quedarse corto con un tope del 90 % cuesta nueve veces más"); cerca(MT.perdidaCuantil(8, 10, 0.9), 0.2, "que pasarse"); cerca(MT.brier(0.7, true), 0.09, "Brier"); cerca(MT.perdida(0.5, true), Math.LN2, "pérdida de una moneda");
+    assert.deepStrictEqual([MT.aguantan([0.01, 0.2, 0.03, 0.04]), MT.aguantan([0.01, 0.04, 0.03, 0.005])], [[true, false, false, false], [true, true, true, true]], "probando varias ideas a la vez, no basta con que una dé menos de 0,05");
+    assert.deepStrictEqual([MT.decidir({ bajo: 0.1, alto: 2 }), MT.decidir({ bajo: -0.1, alto: 2 }), MT.decidir({ bajo: -3, alto: -1 }), MT.decidir({ bajo: 0.1, alto: 2 }, 0.5), MT.decidir({ bajo: null, alto: null })], ["se adopta", "no concluye", "empeora", "no concluye", "no concluye"], "lo que no supera el ruido no se adopta");
+    {
+      /* 40 entidades de 25 procesos IGUALES entre sí: son 40 datos, no 1.000. Contarlos sueltos da un rango cinco veces más angosto, que es la trampa que la regla evita */
+      const filas = Array.from({ length: 1000 }, (_, i) => ({ e: Math.floor(i / 25), i, gano: Math.floor(i / 25) % 2 }));
+      const rango = (clave) => { const r = MT.intervalo({ filas, clave, sumandos: (f) => [f.gano, 1], cifra: ([a, b]) => (100 * a) / b }); return { ...r, ancho: r.alto - r.bajo }; };
+      const porEntidad = rango((f) => f.e), sueltos = rango((f) => f.i);
+      assert.ok(porEntidad.valor === 50 && porEntidad.grupos === 40 && porEntidad.ancho > 4 * sueltos.ancho, `el rango por entidad es el honesto → ${porEntidad.ancho} contra ${sueltos.ancho}`);
+      assert.deepStrictEqual(rango((f) => f.e), porEntidad, "la misma cuenta da el mismo rango dos veces");
+      const con_ = (n) => MT.intervalo({ filas: filas.slice(0, 25 * n), clave: (f) => f.e, sumandos: (f) => [f.gano, 1], cifra: ([a, b]) => a / b }).bajo;
+      assert.ok(MT.MIN_GRUPOS === 30 && con_(29) === null && con_(30) !== null, "con menos de 30 entidades no hay rango que valga: con diez salía estrecho y dejaba pasar ideas por azar");
+      assert.throws(() => MT.intervalo({ filas: [{ e: 1, v: null }], clave: (f) => f.e, sumandos: (f) => [f.v == null ? NaN : f.v, 1], cifra: ([a, b]) => a / b }), /no se suma como cero/, "un dato que falta no es un cero");
+      /* el caso típico: 40 entidades, cada una con su valor repetido. El rango sale de sortear entidades, y con una sola fuera de sitio no se mueve */
+      const tipica = (L) => MT.intervaloMediana({ filas: L, clave: (f) => f.e, valor: (f) => f.v }), V = filas.map((f) => ({ e: f.e, v: f.e })), mV = tipica(V), sueltosV = MT.intervaloMediana({ filas: V, clave: (f, i) => f, valor: (f) => f.v });
+      assert.ok(mV.valor === 19.5 && mV.bajo < 16 && mV.alto > 23 && mV.alto - mV.bajo > 2 * (sueltosV.alto - sueltosV.bajo), `el rango del caso típico también va por entidad → ${JSON.stringify(mV)} contra ${JSON.stringify(sueltosV)}`);
+      assert.ok(tipica(V.slice(0, 700)).bajo === null, "y con 28 entidades tampoco se da"); assert.throws(() => tipica([{ e: 1, v: undefined }]), /no entra a la mediana/);
+    }
+    // (3) comparar con la vez pasada: solo lo que se sale del rango de las dos es un cambio
+    const cifra = (valor, bajo, alto, x = {}) => ({ valor, bajo, alto, unidad: "puntos", ideal: 0, ...x });
+    assert.deepStrictEqual([MD.comparar(null, cifra(1, 0, 2)), MD.comparar(cifra(1, 0, 2), cifra(1.5, 0.5, 2.5)), MD.comparar(cifra(5, 4, 6), cifra(1, 0, 2)), MD.comparar(cifra(1, 0, 2), cifra(5, 4, 6)), MD.comparar(cifra(1, 0, 2, { ideal: null }), cifra(5, 4, 6, { ideal: null })), MD.comparar({ valor: 0, unidad: "casos", ideal: 0 }, { valor: 1, unidad: "casos", ideal: 0 })],
+      ["nueva", "igual", "mejoró", "empeoró", "cambió", "empeoró"], "medir.js no llama mejora al ruido");
+    assert.deepStrictEqual([MD.comparar(cifra(1, 0, 2), cifra(null, null, null)), MD.comparar(cifra(-7, -8, -6), cifra(3, 2, 4)), MD.comparar(cifra(1, 0, 2), cifra(9, null, null, { pocas: true })), MD.comparar(cifra(93, null, null, { ideal: 100 }), cifra(35, null, null, { ideal: 100 })), MD.comparar(cifra(1, null, null), cifra(5, null, null, { tolerancia: 3 })), MD.comparar(cifra(1, null, null), cifra(2, null, null, { tolerancia: 3 }))],
+      ["se perdió", "se pasó al otro lado", "muy pocos casos para juzgarla", "sin rango para juzgarla", "empeoró", "igual"], "ni «igual» a una cifra que dejó de salir, ni «mejoró» a pasar de quedarse corto a pasarse, ni un silencio donde no hay con qué juzgar");
+    {
+      const m = (x, cifras) => ({ fecha: "2026-12-27", prueba: "p", titular: "t", poblacion: "obra", corte: "2026-01-01", meses: 24, cifras, ...x }), uno = [{ id: "a", que: "la cifra", n: 900, ...cifra(1, 0, 2) }], peor = [{ id: "a", que: "la cifra", n: 900, ...cifra(5, 4, 6) }];
+      const v = (x, C = peor) => MD.enTexto(m(x, C), m({}, uno));
+      assert.ok(v({}).empeoro && /empeoró/.test(v({}).texto), "medida igual, una cifra peor se dice");
+      for (const x of [{ corte: "2025-07-01" }, { meses: 12 }, { poblacion: "todos los contratos" }]) assert.ok(!v(x).empeoro && /no es comparable: cambió/.test(v(x).texto) && !/empeoró/.test(v(x).texto), `con ${Object.keys(x)[0]} distinto no se compara: daba «empeoró» falsos`);
+      assert.ok(v({}, []).empeoro && /se perdió/.test(v({}, []).texto), "una cifra que antes salía y ahora no, tampoco pasa callada");
+      /* con la misma descarga, dejar de mirar los casos difíciles «mejoraba» la cifra: un índice dañado pasó de 3,90 a 1,51 */
+      const casosDe = (n, datos) => m({ datos }, [{ ...uno[0], n }]), D1 = { historico: { bajado: ["2026-12-28"], filas: 10 } }, D2 = { historico: { bajado: ["2027-01-28"], filas: 12 } }, frente = (n, datos) => MD.enTexto(casosDe(n, datos), casosDe(900, D1));
+      assert.ok(frente(500, D1).empeoro && /ya no mira los mismos casos \(eran 900\)/.test(frente(500, D1).texto), "la misma descarga con menos casos sale en rojo"); assert.ok(!frente(890, D1).empeoro && !frente(500, D2).empeoro, "uno de cada cien, o una descarga nueva, no");
+      { const conV = (x) => m({ ventana: x }, peor), r = MD.enTexto(conV("dias desde el 2024-01-01"), { ...conV("dias desde el 2022-01-01"), cifras: uno }); assert.ok(!r.empeoro && /no es comparable: cambió el período bajado \(dias desde el 2022-01-01\)/.test(r.texto), "y con otro período bajado no se compara"); }
+      const vale = (n, x = {}) => () => MD.vale("p", { casos: 100 }, { cifras: [{ id: "a", unidad: "casos", valor: 0, n, ...x }] });
+      assert.throws(vale(0), /solo vio 0 casos/, "cero diferencias en cero casos no es un acierto"); assert.throws(vale(99), /necesita al menos 100/); assert.doesNotThrow(vale(100)); assert.throws(vale(100, { unidad: "%", valor: 3 }), /no trae rango ni tolerancia/);
+    }
+    // (3b) quién mide y contra quién: el índice aprende con TODOS los contratos, como el de la aplicación, y se prueba SOLO en obra
+    {
+      const tmpP = fs.mkdtempSync(path.join(require("os").tmpdir(), "lab-")), dirP = path.join(tmpP, "historico"), filasP = []; let kP = 0; fs.mkdirSync(dirP);
+      const dia = (a, n) => new Date(Date.parse(a) + n * 864e5).toISOString().slice(0, 10), fila = (e, tipo, f, n) => filasP.push({ id_del_proceso: `CO1.REQ.${++kP}`, id_del_portafolio: `P${kP}`, entidad: `ALCALDIA ${e}`, codigo_entidad: String(e), departamento_entidad: "Tolima", modalidad_de_contratacion: "Selección Abreviada de Menor Cuantía", tipo_de_contrato: tipo, nombre_del_procedimiento: tipo === "Obra" ? "CONSTRUCCION DE PLACA HUELLA" : "MANTENIMIENTO DE VIAS", codigo_principal_de_categoria: "V1.72141000", precio_base: "300000000", fecha_de_publicacion_del: `${f}T00:00:00.000`, fecha_de_recepcion_de: `${f}T00:00:00.000`, respuestas_al_procedimiento: String(n), proveedores_unicos_con: String(n), adjudicado: "Si", valor_total_adjudicacion: "299000000", nombre_del_proveedor: "FIRMA INVENTADA", nit_del_proveedor_adjudicado: "900000001" });
+      /* a las obras llega siempre una oferta; a los servicios, seis. Lo que cerró hace un mes (con nueve) no entra: es lo que se adjudicó rápido */
+      for (let e = 0; e < 60; e++) { for (let i = 0; i < 32; i++) for (const [tipo, n] of [["Obra", 1], ["Prestación de servicios", 6]]) fila(e, tipo, i < 6 ? dia("2025-03-01", i * 20) : dia("2026-02-01", (i - 6) * 5), n); fila(e, "Obra", dia(new Date().toISOString().slice(0, 10), -30), 9); }
+      try {
+        fs.writeFileSync(path.join(dirP, "2025-01-01.json"), JSON.stringify(filasP)); const corre_ = () => MD.correr("una-o-dos-ofertas", { carpeta: tmpP, corte: "2026-01-01", meses: 24 });
+        assert.ok(/a medias/.test((await corre_()).porque), "sin su recibo, una descarga está a medias y no se mide"); DT.anotar(dirP, "historico", {});
+        const r = await corre_(), de = (id) => r.cifras.find((c) => c.id === id);
+        assert.deepStrictEqual([de("real").valor, de("real").n, de("dice").valor], [100, 1560, 50], "se prueba en obra (100: con todos daría 50) y se aprende con todos los contratos (50: solo con obra daría 100)");
+        /* LO QUE PASÓ NO LO DICE LA FUNCIÓN QUE SE PRUEBA: dañada, dejaba por fuera justo los casos en que falla y la cifra «mejoraba» */
+        const IBx = require("../lib/indice_baja.js"), ICx = require("../lib/indice_competencia.js"), sanas = [IBx.bajaDeFila, ICx.oferentesDe], mide_ = (p) => MD.correr(p, { carpeta: tmpP, corte: "2026-01-01", meses: 24 }), antesB = await mide_("baja-de-referencia"), antesG = await mide_("ganadores-sin-nit");
+        IBx.bajaDeFila = () => ({ baja: null, descarte: "dañada" }); ICx.oferentesDe = () => null;
+        try { const a = await mide_("baja-de-referencia"), b = await mide_("ganadores-sin-nit"), c = await corre_(); assert.deepStrictEqual([antesB, a].map((x) => x.cifras[0].n).concat([antesG, b].flatMap((x) => [x.cifras[0].valor, x.cifras[0].n]), c.cifras.find((q) => q.id === "real").n), [1560, 1560, 0, 1560, 100, 1560, 1560], "con la función dañada se mira a los mismos, y lo que ella deja por fuera se cuenta"); } finally { [IBx.bajaDeFila, ICx.oferentesDe] = sanas; }
+        /* una descarga que empieza tarde enseña con menos meses de los que dice, y la cifra sale mal y parece buena */
+        DT.anotar(dirP, "historico", { desde: "2024-06-01" }); await assert.rejects(corre_(), /hace falta desde el 2024-01-01/); DT.anotar(dirP, "historico", { desde: "2024-01-01" }); assert.ok((await corre_()).cifras);
+        const archP = path.join(dirP, "2025-01-01.json"), enteroP = fs.readFileSync(archP, "utf8"), cambio_ = /cambiaron o faltan 1 archivos/;
+        fs.writeFileSync(archP, enteroP.replace("299000000", "199000000")); assert.ok(cambio_.test((await corre_()).porque), "un archivo que cambió después del recibo no se mide, aunque pese lo mismo");
+        fs.writeFileSync(archP, `${enteroP} `); assert.ok(cambio_.test((await corre_()).porque)); fs.writeFileSync(archP, enteroP); assert.ok((await corre_()).cifras, "y vuelto a como estaba, sí");
+      } finally { fs.rmSync(tmpP, { recursive: true, force: true }); }
+    }
+    // (3c) lo que dice la tarjeta se lee de la pantalla de verdad, y las obras que no entran se cuentan aunque el filtro esté dañado
+    {
+      const tmpT = fs.mkdtempSync(path.join(require("os").tmpdir(), "lab-")), pone = (conjunto, filas) => { const d = path.join(tmpT, conjunto); fs.mkdirSync(d); fs.writeFileSync(path.join(d, "2025-01-01.json"), JSON.stringify(filas)); DT.anotar(d, conjunto, {}); }; let kT = 0;
+      const fila = (e, tipo, f, n, base, modalidad = "Licitación pública Obra Publica") => ({ id_del_proceso: `CO1.REQ.${++kT}`, id_del_portafolio: `P${kT}`, entidad: `ALCALDIA ${e}`, codigo_entidad: String(e), departamento_entidad: "Tolima", modalidad_de_contratacion: modalidad, tipo_de_contrato: tipo, nombre_del_procedimiento: tipo === "Obra" ? "CONSTRUCCION DE PLACA HUELLA" : "MANTENIMIENTO DE VIAS", codigo_principal_de_categoria: "V1.72141000", precio_base: String(base), fase: "Presentación de oferta", estado_del_procedimiento: "Publicado", fecha_de_publicacion_del: `${f}T00:00:00.000`, fecha_de_recepcion_de: `${f}T00:00:00.000`, respuestas_al_procedimiento: String(n), proveedores_unicos_con: String(n), adjudicado: "Si", valor_total_adjudicacion: String(base - 1e6), nombre_del_proveedor: "FIRMA INVENTADA", nit_del_proveedor_adjudicado: "900000001" });
+      const dia = (a, n) => new Date(Date.parse(a) + n * 864e5).toISOString().slice(0, 10), H_ = [];
+      /* 30 entidades con sus 12 obras de ese tamaño a una sola oferta, y después una de cada dos trae cinco; y 30 sin obras de ese tamaño, cuyos contratos chicos traen dos, y a sus obras llegan siete */
+      for (let e = 0; e < 60; e++) { for (let i = 0; i < 12; i++) H_.push(e < 30 ? fila(e, "Obra", dia("2025-03-01", i * 20), 1, 3e8) : fila(e, "Prestación de servicios", dia("2025-03-01", i * 20), 2, 5e7)); for (let i = 0; i < 30; i++) H_.push(fila(e, "Obra", dia("2026-02-01", i * 5), e < 30 ? (i % 2 ? 1 : 5) : 7, 3e8)); }
+      const PR = "../tools/investigacion/pruebas.js", Fm = require("../lib/filtros.js"), sana = Fm.modalidad_competitiva, cache = ["../lib/proyeccion.js", "../lib/censo_ingesta.js", PR].map((r) => require.resolve(r)), eran = cache.map((k) => require.cache[k]), fuera_ = () => cache.forEach((k) => delete require.cache[k]);
+      try {
+        pone("historico", H_); const r = await MD.correr("lo-que-dice-la-tarjeta", { carpeta: tmpT, corte: "2026-01-01", meses: 24 }), v = (id) => (r.cifras.find((c) => c.id === `${id}_licitacion`) || {}).valor;
+        assert.deepStrictEqual([r.cifras[0].valor, r.cifras[0].n, v("sola_dice"), v("sola_paso"), v("sola_diferencia"), v("unas_dice"), v("unas_llegan"), v("unas_doble")], [100, 1800, 100, 50, 50, 2, 7, 100], "dice que llega una sola en todas y pasó en la mitad; dice que compiten dos y llegaron siete");
+        /* 1.000 obras de menor cuantía que entran y 200 directas, que no compiten y no cuentan. Con un filtro que esconde la menor cuantía, salen todas por fuera: no «cero de cero» */
+        const hoyP = new Date().toISOString().slice(0, 10); pone("publicados", Array.from({ length: 1200 }, (_, i) => fila(i % 60, "Obra", hoyP, 1, 3e8, i < 1000 ? "Selección Abreviada de Menor Cuantía" : "Contratación directa")));
+        const mide_ = async () => { const c = (await require(PR).PRUEBAS["obras-por-fuera"].medir({ carpeta: tmpT })).cifras[0]; return [c.valor, c.n]; }; assert.deepStrictEqual(await mide_(), [0, 1000]);
+        Fm.modalidad_competitiva = (l) => sana(l) && !/menor cuant/i.test(l.modalidad_de_contratacion); fuera_(); assert.deepStrictEqual(await mide_(), [100, 1000], "un filtro que esconde la menor cuantía no se esconde a sí mismo");
+      } finally { Fm.modalidad_competitiva = sana; fuera_(); cache.forEach((k, i) => { if (eran[i]) require.cache[k] = eran[i]; }); fs.rmSync(tmpT, { recursive: true, force: true }); }
+    }
+    // (4) ningún NIT sale en una consulta, y los datos no caen dentro del repositorio
+    for (const malaC of [{ $where: "nit_del_proveedor='900123456'" }, { $where: "nombre_del_proveedor like '%X%'" }, { $where: "id > 900123456" }, { $q: "900123456" }, { nit_entidad: "900123456" }, { $query: "select * where x='1'" }, { $where: "x='900.123.456-7'" }, { $having: "documento_x is not null" }, { $where: "upper(entidad)='X'" }, { $where: "starts_with(entidad,'X')" },
+      /* y por donde sea: ocho de estas once se colaban por mirar solo el filtro (28-dic-2026) */
+      { $select: "id, sum(case(nit_x='900123456',1,true,0)) as s" }, { $order: "case(nit_x='900123456',0,true,1)" }, { $group: "nit_x='900123456'" }, { $select: "count(case(nombre='FIRMA X SAS',1)) as n" }, { $where: "codigo_entidad='9012345'" }, { $where: "x = '900'||'123456'" }, { $where: "x='900\u00a0123\u00a0456'" }, { $where: "x='900,123,456'" }, { $where: "x=9.00123456e8" }, { $where: "x=900000000+123456" }, { $where: "codigoproveedor='712345678'" }]) assert.throws(() => DT.sinNit(malaC), /no se manda/, `no se manda: ${JSON.stringify(malaC)}`);
+    for (const buena of [{ $where: "fecha_de_recepcion_de between '2026-01-01T00:00:00' and '2026-02-01T00:00:00'" }, { $where: "proceso in ('CO1.BDOS.7654321','CO1.REQ.12345678')" }, { $select: "nit_del_proveedor_adjudicado", $where: "precio_base > 0" }]) assert.strictEqual(DT.sinNit(buena), buena, `esta sí: ${JSON.stringify(buena)}`);
+    for (const c of Object.values(DT.CONJUNTOS)) if (c.partes) for (const [, , pares] of c.partes("2026-01-01")) assert.strictEqual(DT.sinNit(pares), pares, "las consultas del catálogo pasan la cerradura");
+    for (const d of [raizL, path.join(raizL, "data"), path.join(raizL, "tools", "x"), path.join(raizL, "..datos")]) assert.throws(() => DT.carpetaSegura(d), /FUERA del repositorio/, d);
+    { const tmpS = fs.mkdtempSync(path.join(require("os").tmpdir(), "lab-")); try { fs.symlinkSync(raizL, path.join(tmpS, "atajo")); assert.throws(() => DT.carpetaSegura(path.join(tmpS, "atajo", "x")), /FUERA del repositorio/, "un enlace que lleva adentro también es adentro"); assert.strictEqual(DT.carpetaSegura(path.join(tmpS, "datos")), path.join(tmpS, "datos")); } finally { fs.rmSync(tmpS, { recursive: true, force: true }); } }
+    // (5) la revisión general: lo que se vence y lo que datos.gov.co mueve
+    {
+      const vence = (hoy, x = {}) => RV.porVencer({ hoy, base: hoy.slice(0, 7), ...x }).mal.join(" | "), { TABLA: tablaL } = require("../lib/salario_minimo.js"), ultimo = Math.max(...Object.keys(tablaL).map(Number));
+      assert.ok(!/salario mínimo de/.test(vence(`${ultimo}-06-30`)) && new RegExp(`salario mínimo de ${ultimo + 1}: falta`).test(vence(`${ultimo}-12-27`)) && new RegExp(`salario mínimo de ${ultimo + 1}: falta`).test(vence(`${ultimo + 1}-01-02`)), "el salario del año siguiente se pide desde el 26 de diciembre");
+      for (const f of RV.VENCE) { const dia = (n) => new Date(Date.parse(f.mirar) + n * 864e5).toISOString().slice(0, 10); assert.ok(!vence(dia(-1), { filas: [f] }).includes(f.que) && vence(dia(0), { filas: [f] }).includes(f.que), `«${f.que}» se pide desde su día y no antes`); }
+      assert.ok(/precios de los insumos/.test(vence("2026-12-27", { base: "2026-01" })), "los precios con más de seis meses se dicen");
+      const ids = RV.conjuntosDelCodigo(), Q = RV.consultasDelCodigo(), cols = new Set(Q.flatMap((q) => q.columnas));
+      assert.ok(["p6dx-8zbt", "jbjy-vk9h", "h4m3-b4e2"].every((x) => ids.has(x)) && [...ids.keys()].every((x) => /\d/.test(x)) && ["precio_base", "nombre_archivo", "valor_de_la_oferta"].every((x) => cols.has(x)) && ![...cols].some((c) => /^(n|filas|veces|ganadas|ultima)$/.test(c)), "los conjuntos y las columnas salen del código, sin confundir el nombre de una cuenta con una columna");
+      {
+        /* una columna que los procesos pierden se dice aunque otro conjunto traiga una con el mismo nombre; y en los archivos, en el año en que falte */
+        const A_ = RV.PARTIDOS[0].C, arch = { archivo: "lib/x.js", columnas: ["proceso", "nombre_archivo"] }, proc = { archivo: "lib/proyeccion.js", conjunto: "p6dx-8zbt", columnas: ["entidad", "precio_base"] };
+        const cat = (quita = {}) => [["p6dx-8zbt", ["entidad", "precio_base"]], ["otro-0tro", ["entidad", "precio_base", "z"]], ...[A_.vivo, ...Object.values(A_.por_anio)].map((id) => [id, ["proceso", "nombre_archivo"]])].map(([id, c]) => ({ id, columnas: c.filter((x) => x !== quita[id]) }));
+        assert.deepStrictEqual(RV.columnasPerdidas([proc, arch], cat()), [], "si están todas, nada que decir");
+        assert.deepStrictEqual(RV.columnasPerdidas([proc, arch], cat({ "p6dx-8zbt": "precio_base" })), [{ conjunto: "p6dx-8zbt", columna: "precio_base", archivo: "lib/proyeccion.js" }]);
+        assert.deepStrictEqual(RV.columnasPerdidas([proc, arch], cat({ [A_.por_anio[2025]]: "nombre_archivo" })), [{ conjunto: A_.por_anio[2025], columna: "nombre_archivo", archivo: "lib/x.js" }], "y el conjunto de un año anterior también cuenta");
+        const n = (n_, a, b) => ({ n: n_, de: { a, b } });
+        assert.deepStrictEqual([RV.llenado(n(1000, 990, 40), n(1000, 995, 50)).length, RV.llenado(n(1000, 100, 50), n(1000, 995, 50)).length, RV.llenado(n(300, 300, 9), n(1000, 995, 50)).length, RV.llenado(n(0, 0, 0), n(1000, 995, 50)).length], [0, 1, 1, 1], "una columna que se vació, y las obras que dejaron de salir, se dicen");
+        assert.ok(/no hay con qué comparar/.test(RV.llenado(n(1000, 990, 40), n(0, 0, 0)).join()), "contra cero no se compara: no es «todo igual»");
+      }
+      for (const P of RV.PARTIDOS) {
+        const desde = require("../lib/conjuntos_por_anio.js").vivoDesde(P.C), bien = { [P.C.vivo]: { [desde]: true } }; for (const [y, id] of Object.entries(P.C.por_anio)) (bien[id] = bien[id] || {})[y] = true;
+        const nombre = `SECOP II - ${P.nombre === "ARCHIVOS" ? "Archivos Descarga" : "Ofertas Por Proceso"} ${desde}`;
+        assert.deepStrictEqual(RV.partidos(P, [{ id: P.C.vivo, nombre }, { id: "zzz9-zzz9", nombre: "SECOP II - Contratos" }], bien), [], "si todo está donde dice la tabla, nada que decir");
+        assert.ok(RV.partidos(P, [{ id: P.C.vivo, nombre }], { ...bien, [P.C.vivo]: { [desde]: false } }).join().includes(`ya no trae ${desde}`), "si al vivo le sacan un año, se dice: es lo que pasó con 2025");
+        assert.ok(RV.partidos(P, [], bien).join().includes("no encuentra ni el conjunto que ya se usa"), "un buscador que no contesta nada no quiere decir que no haya nada nuevo");
+        assert.ok(RV.partidos(P, [{ id: "zzz9-zzz9", nombre }], bien).join().includes("zzz9-zzz9"), "y si aparece un conjunto nuevo, se dice cuál");
+      }
+      assert.ok(RV.sinMedir({ hoy: "2030-01-01" }).mal.length >= Object.keys(MD.PRUEBAS).length && !RV.sinMedir({ hoy: MD.mediciones()[0].fecha }).mal.length, "una medición vieja se pide otra vez; una de hoy, no");
+    }
+    // (6) mutar.js solo cambia código: ni textos, ni comentarios, ni expresiones regulares
+    {
+      const f = "const a = \"x >= 1\"; // b >= 2\nconst r = />=/.test(q) ? `n ${c >= 3}` : 7; /* 9 */\n", m = MU.mutantesDe(f, null);
+      assert.deepStrictEqual(m.map((x) => `${x.linea} ${x.de} ${x.a}`), ["2 >= >", "2 3 4", "2 7 8"], "tres cambios, los tres en código"); assert.ok(MU.aplicar(f, m[0]).includes("${c > 3}") && MU.mutantesDe(f, new Set([1])).length === 0);
+      const rotulos = BL.bloquesDeLaSuite().map((b) => b.rotulo); assert.ok(rotulos.includes("unidad laboratorio de investigación") && rotulos.length === new Set(rotulos).size, "los bloques de la suite se reconocen todos, una vez cada uno");
+      assert.deepStrictEqual(BL.bloquesDeLaSuite("{ if (!corre(\"unidad a\")) break a; x(); }\n{ if (!corre(`unidad b`)) break b; y(); }").map((b) => [b.rotulo, /x\(\)/.test(b.texto), /y\(\)/.test(b.texto)]), [["unidad a", true, false], ["unidad b", false, true]], "cada bloque con su texto y no con el del siguiente");
+      await assert.rejects(BL.correrTodos({ solo: "así no se llama ninguno" }), /ningún bloque de la suite dice/, "ningún bloque no es «todos pasan»");
+      const deCenso = "if (!corre(\"unidad censo\")) x; for (const f of fs.readdirSync(\"lib\")) y;\nif (!corre(\"unidad propia\")) x; require(\"../lib/uno.js\");\nif (!corre(\"unidad ajena\")) x; require(\"../lib/dos.js\");";
+      assert.deepStrictEqual(MU.bloquesDe("lib/uno.js", deCenso), ["unidad censo", "unidad propia"], "a un archivo lo vigilan los bloques que lo nombran y los que recorren carpetas");
+      /* cada pedazo de un cambio se devuelve a como estaba: el que se cambió, el que se borró y no el que solo tocó un comentario */
+      const ahora = "const a = 2;\nconst b = 1; // nuevo\nconst c = 3;\n", trozos = [{ linea: 1, puestas: 1, antes: "const a = 1;\n" }, { linea: 2, puestas: 1, antes: "const b = 1; // viejo\n" }, { linea: 3, puestas: 0, antes: "const d = 4;\n" }];
+      const vuelta = MU.comoEstaba(ahora, trozos); assert.deepStrictEqual(vuelta.map((x) => MU.aplicar(ahora, x)), ["const a = 1;\nconst b = 1; // nuevo\nconst c = 3;\n", "const a = 2;\nconst b = 1; // nuevo\nconst c = 3;\nconst d = 4;\n"], "lo cambiado y lo borrado se prueban; un comentario, no");
+      /* dos líneas seguidas van en un pedazo, y la prueba de una tapaba el hueco de la otra: también se prueba cada una sola */
+      const dos = "a = 2;\nb = 3;\nc();\n", solas = (antes) => MU.comoEstaba(dos, [{ linea: 1, puestas: 2, antes }]).map((x) => [!!x.suelta, MU.aplicar(dos, x)]);
+      assert.deepStrictEqual(solas("a = 1;\nb = 1;\n"), [[false, "a = 1;\nb = 1;\nc();\n"], [true, "a = 1;\nb = 3;\nc();\n"], [true, "a = 2;\nb = 1;\nc();\n"]], "con tantas líneas antes como ahora, vuelve la que ocupaba su sitio"); assert.deepStrictEqual(solas("a = 1;\n").slice(1), [[true, "b = 3;\nc();\n"], [true, "a = 2;\nc();\n"]], "y si no, se quita");
+      /* y los sabe sacar de git: en un repositorio de juguete, con un archivo cambiado, uno borrado en parte y uno nuevo */
+      const tmpG = fs.mkdtempSync(path.join(require("os").tmpdir(), "lab-")), git = (...a) => require("child_process").execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@x", ...a], { cwd: tmpG, stdio: "pipe" });
+      try {
+        fs.mkdirSync(path.join(tmpG, "lib")); const pone = (f, t) => fs.writeFileSync(path.join(tmpG, "lib", f), t); pone("a.js", "uno;\ndos;\ntres;\n"); pone("sale.js", "x;\n"); git("init", "-q"); git("add", "."); git("commit", "-qm", "x"); pone("a.js", "uno;\nDOS;\n"); pone("b.js", "nuevo;\n"); pone("d.json", "{}\n"); fs.unlinkSync(path.join(tmpG, "lib", "sale.js"));
+        const c = MU.lineasCambiadas("HEAD", tmpG); assert.deepStrictEqual([[...c.blancos["lib/a.js"]], c.blancos["lib/b.js"], c.trozos["lib/a.js"].map((t) => [t.linea, t.puestas, t.antes])], [[2], null, [[2, 1, "dos;\ntres;\n"]]]); assert.deepStrictEqual(c.otros.sort(), ["lib/d.json", "lib/sale.js"], "lo que cambió y no se puede dañar se nombra: callarlo se lee como «todo vigilado»");
+        /* lo que un bloque lee como texto también vigila: es como trabajan los censos */
+        const leidosL = path.join(tmpG, "leidos"); require("child_process").execFileSync(process.execPath, ["--require", path.join(raizL, "tools", "investigacion", "precarga.js"), "-e", "require('fs').readFileSync('lib/a.js','utf8'); require('./lib/c.js')"], { cwd: tmpG, env: { ...process.env, NODE_OPTIONS: "", LEIDOS: (pone("c.js", "module.exports = 1;\n"), leidosL) }, stdio: "pipe" });
+        assert.deepStrictEqual([...MU.textosDe(leidosL, fs.realpathSync(tmpG))], ["lib/a.js"], "lo leído como texto se anota; lo que solo se carga como programa, no");
+      } finally { fs.rmSync(tmpG, { recursive: true, force: true }); }
+      /* los routers dicen sus operaciones aunque estén escritas de otra manera: se unen lo que exportan y lo que se lee */
+      const RO = require("./routers.js").operacionesDeRouter; for (const f of fs.readdirSync(path.join(raizL, "api"))) { const o = RO(`api/${f}`), O = require(`../api/${f}`).OPS || {}, exporta = Array.isArray(O) ? O : Object.keys(O); assert.ok(o.operaciones && o.operaciones.length === new Set(o.operaciones).size && exporta.every((x) => o.operaciones.includes(x)), `api/${f}: ${JSON.stringify(o)}`); }
+      assert.ok(ops.includes("inteligencia/secop1") && ops.includes("perfil/consorcio-simular"), "también las que el handler acepta por su cuenta");
+    }
+    // (7) la capacidad contra el ejemplo de la guía oficial, aquí mismo: es una cifra que cierra puertas
+    {
+      const antesLog = [console.log, console.warn]; let r; console.log = console.warn = () => {}; try { r = await MD.correr("capacidad"); } finally { [console.log, console.warn] = antesLog; }
+      assert.ok(r.cifras[0].valor === 0 && r.cifras[0].n >= 30, r.titular);
+    }
+    // …y la del informe de evaluación con 600 obras inventadas: la cifra se mueve con lo que hay, y sin archivos legibles no dice «cero»
+    {
+      const tmpL = fs.mkdtempSync(path.join(require("os").tmpdir(), "lab-")), dirL = path.join(tmpL, "evaluados"); fs.mkdirSync(dirL);
+      const pone = (cuantas, archivoDe) => { const I = Array.from({ length: cuantas }, (_, i) => i); fs.writeFileSync(path.join(dirL, "obras.json"), JSON.stringify(I.map((i) => ({ id_del_portafolio: `P${i}`, entidad: `E${i % 60}`, codigo_entidad: String(i % 60), fecha_de_recepcion_de: "2026-03-01T00:00:00.000", fecha_adjudicacion: "2026-04-01T00:00:00.000" }))));
+        fs.writeFileSync(path.join(dirL, "archivos_x.json"), JSON.stringify(I.map((i) => ({ proceso: `P${i}`, extensi_n: "pdf", fecha_carga: "2026-03-20T00:00:00.000", ...archivoDe(i) })))); DT.anotar(dirL, "evaluados", {}); };
+      /* las leídas a mano: el documento que se escogió y otro que no es; `alReves` les cambia los nombres */
+      const aMano = JSON.parse(leerL("tools/investigacion/anotados.json")).obras, leidas = (alReves, cuantas = aMano.length) => fs.writeFileSync(path.join(dirL, "leidas_x.json"), JSON.stringify(aMano.slice(0, cuantas).flatMap((o) => [[o.valen[0], !alReves], ["1", alReves]].filter(([id]) => id).map(([id, es]) => ({ proceso: o.proceso, id_documento: id, extensi_n: "pdf", fecha_carga: `${o.adjudicado}T19:00:00.000`, nombre_archivo: es ? "RESOLUCION DE ADJUDICACION.pdf" : "ACTA DE INICIO.pdf" }))))), acierta = (r) => r.cifras.find((c) => c.id === "coincide");
+      assert.ok(aMano.length === 60 && aMano.every((o) => Object.keys(o).sort().join() === "adjudicado,cierre,proceso,publicado,valen") && !/[a-záéíóúñ]{4,} [a-záéíóúñ]{3,}/i.test(JSON.stringify(aMano)), "las obras leídas a mano llevan números y fechas: ni nombres de archivo ni de personas");
+      const mitad = (i) => ({ id_documento: String(i + 1), nombre_archivo: i % 2 ? "EVALUACION DEFINITIVA.pdf" : "ACTA DE INICIO.pdf" }), mide_ = () => MD.correr("informe-publicado", { carpeta: tmpL });
+      try {
+        leidas(false); pone(600, mitad); const r = await mide_(); assert.deepStrictEqual([r.cifras[0].valor, r.cifras[0].n, acierta(r).valor, acierta(r).n], [50, 600, 100, 60], "la mitad de las obras tiene su evaluación, y en las leídas a mano escoge la misma");
+        /* encontrar algo no es encontrar lo que es: escogiendo siempre otro documento la cobertura no se mueve, y esta cifra sí */
+        leidas(true); pone(600, mitad); const alReves = await mide_(); assert.deepStrictEqual([alReves.cifras[0].valor, acierta(alReves).valor], [50, 0]);
+        leidas(false, 40); pone(600, mitad); await assert.rejects(mide_(), /de las obras leídas a mano solo están 40/); leidas(false);
+        pone(40, mitad); await assert.rejects(mide_(), /solo vio 40 casos/, "con cuarenta obras no se publica una cifra");
+        pone(600, (i) => ({ nombre_archivo: mitad(i).nombre_archivo })); await assert.rejects(mide_(), /columnas/, "sin archivos legibles falla, no mide cero");
+      } finally { fs.rmSync(tmpL, { recursive: true, force: true }); }
+    }
+    // (7b) la que toca todos los botones: cómo juzga un toque, y que la aplicación de prueba abre con lo que hace falta. El navegador va aparte: la suite no lo pide
+    {
+      const PA = lab("pantallas"), toque = (x) => PA.veredicto({ propio: false, afuera: false, cambios: false, seVio: false, ...x });
+      assert.deepStrictEqual([{ propio: true }, { afuera: true }, { seVio: true, cambios: true }, { cambios: true }, {}].map(toque), ["responde", "responde", "responde", "no se ve", "no hace nada"], "cambiar la página donde no se ve no es responder, y no cambiar nada tampoco");
+      const app = await PA.levantar(), { port: puerto } = new URL(app.url), H1 = require("http"); let galleta = "";
+      const pide = (ruta, cuerpo) => new Promise((si, no) => { const q = H1.request({ host: "127.0.0.1", port: puerto, path: ruta, method: cuerpo ? "POST" : "GET", headers: { "Content-Type": "application/json", Origin: app.url, Host: new URL(app.url).host, ...(galleta ? { Cookie: galleta } : {}) } }, (r) => { let t = ""; for (const c of r.headers["set-cookie"] || []) galleta = c.split(";")[0]; r.on("data", (d) => (t += d)); r.on("end", () => si(t)); }); q.on("error", no); q.end(cuerpo ? JSON.stringify(cuerpo) : undefined); });
+      try {
+        assert.ok(/id="tab-licitaciones"/.test(await pide("/")), "abre la página de verdad"); assert.strictEqual(JSON.parse(await pide("/api/admin?op=crear-cuenta", { llave: PA.LLAVE, correo: PA.CORREO, contrasena: PA.CLAVE })).ok, true);
+        const lista = JSON.parse(await pide("/api/procesos?op=listar&perfil=helder")).resultados.map((x) => x.id_del_proceso).sort(); assert.deepStrictEqual(lista, [PA.P1, PA.P1.replace(/1$/, "2")], "con las dos obras inventadas");
+      } finally { app.cerrar(); }
+    }
+    // (8) la habilidad y su documento: las órdenes que citan existen, con esas opciones, y la habilidad no toca la aplicación
+    const habL = leerL(".claude/skills/investigar/SKILL.md"), docL = leerL("docs/INVESTIGACION.md"); let citadas = 0;
+    assert.strictEqual(/^name: (.+)$/m.exec(habL)[1], "investigar");
+    for (const [de, t] of [["la habilidad", habL], ["docs/INVESTIGACION.md", docL], ["docs/RUTINAS.md", leerL("docs/RUTINAS.md")]]) for (const m of t.matchAll(/node (tools\/investigacion\/\w+\.js)([^`\n]*)/g)) {
+      citadas++; assert.ok(fs.existsSync(path.join(raizL, m[1])), `${de} cita ${m[1]}, que no existe`);
+      for (const o of m[2].match(/--[a-z-]+/g) || []) assert.ok(leerL(m[1]).includes(`"${o}"`), `${de}: ${m[1]} no conoce ${o}`);
+    }
+    assert.ok(citadas >= 12 && !/curl|HISTORICO_TOKEN|vercel\.app/.test(habL), "mide y propone: no llama a la aplicación");
+    // un documento no se apoya en una línea de la bitácora que otra corrigió (la memoria es historia y no se reescribe)
+    { const cor = new Map(L.flatMap((x) => [].concat(x.corrige || []).map((v) => [v, x.id]))), idsL = new Set(L.map((x) => x.id)); let deLaBitacora = 0;
+      for (const d of fs.readdirSync(path.join(raizL, "docs")).filter((f) => f.endsWith(".md") && !f.startsWith("MEMORIA"))) for (const m of leerL(`docs/${d}`).matchAll(/`([es]\d+[a-z]?)`/g)) if (idsL.has(m[1])) { deLaBitacora++; assert.ok(!cor.has(m[1]), `docs/${d} cita «${m[1]}», que «${cor.get(m[1])}» corrigió`); }
+      assert.ok(deLaBitacora >= 5, "los documentos citan la bitácora por su línea"); }
+    for (const t of [habL, docL]) for (const m of t.matchAll(/datos\.js <carpeta> ([a-z ]+)/g)) for (const c of m[1].trim().split(/\s+/)) assert.ok(DT.CONJUNTOS[c], `las instrucciones mandan a bajar «${c}», que no está en el catálogo`);
+    { const ejemplo = JSON.parse(/`(\{"id".+?\})`/.exec(habL)[1].replace("AAAA-MM-DD", "2026-12-27")); assert.deepStrictEqual(TB.validar({ T, ops, L: [...L, ejemplo] }), [], "la línea de ejemplo de la bitácora sirve tal como está"); for (const v of Object.keys(TB.VEREDICTOS)) assert.ok(habL.includes(`\`${v}\``), `la habilidad explica el veredicto «${v}»`); }
+    console.log(`· unidad laboratorio de investigación: ${T.herramientas.length} herramientas y ${ops.length} operaciones con dueño, ${L.length} experimentos anotados · los rangos se calculan por entidad y lo que no supera el ruido no se adopta · ningún NIT sale en una consulta · lo que se vence y lo que datos.gov.co mueve se avisa · la capacidad da lo mismo que la guía oficial · ${citadas} órdenes citadas, todas existen`);
   }
 
   /* ══════════════════════════════════════════════════════════════════════════
@@ -26739,6 +27705,19 @@ async function main() {
     return filas;
   }
 
+  /* LO QUE CORRE POR CADA FILA NO PIDE MÓDULOS (28-dic-2026, lib/diferida). Cuenta, mientras corre `hacer`, qué archivo pide cuál. Se
+     cuentan los pedidos y no las búsquedas en el disco: Node recuerda unos y otros no según quién los cargó primero, y el orden de
+     producción no es el de la suite. */
+  async function contandoPedidos(hacer) {
+    const { prototype } = require("module"), pedir = prototype.require, veces = new Map();
+    prototype.require = function (que) {
+      const k = `${path.relative(path.join(__dirname, ".."), this.filename || "")} → ${que}`;
+      veces.set(k, (veces.get(k) || 0) + 1);
+      return pedir.call(this, que);
+    };
+    try { return { hecho: await hacer(), veces }; } finally { prototype.require = pedir; }
+  }
+
   async function iteracion(n) {
     const t0 = Date.now();
     // el dataset trae el año vigente Y los dos anteriores: la full solo debe
@@ -30114,7 +31093,7 @@ async function main() {
       {
         const p = PERFILES.helder;
         const kReal = capacidad.crp(p, 800e6);
-        const secretos = [p.patrimonio, p.utilidadOp, Math.round(kReal), Math.round(p.topeSMMLV * perfilesMod.SMMLV)];
+        const secretos = [p.patrimonio, p.utilidadOp, Math.round(kReal), require("../lib/rup.js").topeEnPesos(p)];
         const json = JSON.stringify(pub.cuerpo);
         for (const n of secretos) {
           for (const forma of [String(n), Number(n).toLocaleString("es-CO"), String(Math.round(n / 1e6))+"M"]) {
@@ -31994,6 +32973,19 @@ async function main() {
               assert.strictEqual(dentro.open, true, "el <details> que CONTIENE la caja tiene que quedar abierto: si no, la pulsación no tiene respuesta visible");
               assert.strictEqual(fuera.open, true, "…y todos los de encima: un arreglo de un solo nivel deja vivo el pliegue anidado");
               assert.strictEqual(cajaDoble.desplazada, true, "…y después se desplaza hasta ella");
+              /* EL ENLACE DEL RESUMEN (27-dic-2026). El Resumen pinta el mismo enlace y no tiene caja: no hacía nada. Tiene que pasar
+                 a la sección que sí la tiene y abrirla ahí; y con un proceso que no es el abierto, no tocar la pantalla */
+              const desdeResumen = (id) => {
+                const paso = { seccion: "resumen", repintadas: 0, foco: 0 }; cajaDoble.classList.add("hidden"); cajaDoble.innerHTML = ""; cajaDoble.focus = () => { paso.foco++; };
+                const f = new Function("cajaSocioDe", "$", "perfilesIndividuales", "esPerfilIndividual", "avisoSocio", "botonIr", "esc", "guiaGuardadaDe", "segExpDatos", "alPintar",
+                  `let segExpSeccion = "resumen"; const pintarExpediente = () => alPintar(segExpSeccion); ${fuenteSocio}; return abrirSimuladorSocio;`)(
+                  () => (paso.seccion === "exige" ? cajaDoble : null), () => ({ value: "helder" }), () => [{ id: "helder", nombre: "Helder" }, { id: "genesis", nombre: "Génesis" }],
+                  () => true, (t) => t, () => "", String, () => null, { proceso: { id: "G1" } }, (s) => { paso.seccion = s; paso.repintadas++; });
+                f(id); return paso;
+              };
+              assert.deepStrictEqual(desdeResumen("G1"), { seccion: "exige", repintadas: 1, foco: 1 }, "desde el Resumen, el enlace pasa a la sección que tiene el simulador y lleva el foco");
+              assert.ok(!cajaDoble.classList.contains("hidden") && /Con Génesis/.test(cajaDoble.innerHTML), "…y ahí lo abre, con quién elegir");
+              assert.deepStrictEqual(desdeResumen("OTRO"), { seccion: "resumen", repintadas: 0, foco: 0 }, "de un proceso que no es el abierto no se cambia nada");
             }
 
             /* ── CON QUIÉN SE PUEDE IR NO SALE DE LA BARRA (11-sep-2026) ──
@@ -32110,7 +33102,7 @@ async function main() {
                  sin dato (el anticipo). El simulador pintaba «Capacidad: Cumple» y «Caja:
                  Cumple» en verde; ahora usa los estados de la MISMA ficha del consorcio.
                  MUTACIÓN: sin `estados`, «cumple» en los dos. */
-              const SMg = require("../lib/perfiles.js").SMMLV;
+              const SMg = SM_2026;
               const obraAnt = { ...base, id_del_proceso: "ANT4000", precio_base: String(4000 * SMg), cuantia_cop: 4000 * SMg, tipo_de_contrato: "Obra", duracion: "6", unidad_de_duracion: "Meses" };
               const simAnt = await C2.simular(null, { integrantes: [{ perfilId: "helder", participacion: 50 }, { perfilId: "pics", participacion: 50 }], proceso: obraAnt, ahora: ahoraG });
               const paAnt = simAnt.puertas_app;
@@ -32500,11 +33492,11 @@ async function main() {
         const hTabla = Docs.hechosDeTexto(txtPasto, { tipo: "pliego" });
         assert.deepStrictEqual(hTabla.tabla_experiencia && hTabla.tabla_experiencia.tramos, tPasto.tramos, "hechosDeTexto guarda la tabla (mutación 1)");
         // loQueDicen: la exigida es la tabla por el presupuesto publicado, con la página del pliego
-        const { SMMLV: SMT } = require("../lib/perfiles.js");
+        const SMT = SM_2026;
         const PRES_T = 795041078, PT = PRES_T / SMT;
         const docsTabla = { indice: { archivos: [], plan: [] }, ilegibles: {}, leidos: { "1": { nombre: "Pliego Definitivo.pdf", tipo: "pliego", tipo_legible: "Pliego de condiciones", hechos: hTabla } } };
         const PERF_T = require("../lib/perfiles.js").PERFILES.helder;
-        const expT = (perfilObj, extra = {}) => Docs.loQueDicen(docsTabla, { perfilObj, presupuestoCOP: PRES_T, tipoContrato: "Obra", ...extra }).hechos.find((x) => x.clave === "requisito_experiencia_general") || null;
+        const expT = (perfilObj, extra = {}) => Docs.loQueDicen(docsTabla, { perfilObj, presupuestoCOP: PRES_T, salarios: SALARIOS_2026, tipoContrato: "Obra", ...extra }).hechos.find((x) => x.clave === "requisito_experiencia_general") || null;
         const eHelder = expT(PERF_T);
         assert.ok(eHelder && Math.abs(eHelder.valor - 0.75 * PT) < 1e-9 && eHelder.pagina === 37 && eHelder.desde_tabla === true && eHelder.estado === "cumple", `la exigida con uno o dos contratos es el 75 % del presupuesto, sin redondear: ${JSON.stringify(eHelder && { v: eHelder.valor, p: eHelder.pagina, e: eHelder.estado })}`);
         assert.ok(/con 1 o 2 contratos, 340,56 salarios mínimos \(75 % del presupuesto\); con 3 o 4 contratos, 544,89 salarios mínimos \(120 %\); con 5 contratos, 681,11 salarios mínimos \(150 %\)/.test(eHelder.tramos_legible), `cada fila con su cifra: ${eHelder.tramos_legible}`);
@@ -32527,22 +33519,22 @@ async function main() {
         assert.strictEqual(RP.experienciaSola({ perfil: cortoSinLista, exigidaSMMLV: 0.75 * PT, presupuestoSMMLV: PT, tipoContrato: "Suministro", tabla: tPasto.tramos }).estado, "no", "la tabla leída basta para negar");
         assert.strictEqual(RP.experienciaSola({ perfil: cortoSinLista, exigidaSMMLV: 0.75 * PT, presupuestoSMMLV: PT, tipoContrato: "Suministro" }).estado, "revisar", "sin la tabla leída, un tipo sin pliego tipo no se niega");
         // leída con reconocimiento de texto: se confirma, nunca «cumple» ni «no cumple» sola
-        const eOcr = Docs.loQueDicen({ ...docsTabla, leidos: { "1": { ...docsTabla.leidos["1"], origen: "ocr" } } }, { perfilObj: chico, presupuestoCOP: PRES_T, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_experiencia_general");
+        const eOcr = Docs.loQueDicen({ ...docsTabla, leidos: { "1": { ...docsTabla.leidos["1"], origen: "ocr" } } }, { perfilObj: chico, presupuestoCOP: PRES_T, salarios: SALARIOS_2026, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_experiencia_general");
         assert.ok(eOcr.estado === "revisar" && eOcr.confirmar === true && /reconocimiento de texto/.test(eOcr.texto), `la tabla de un escaneo se confirma: ${eOcr.estado}`);
         // la adenda más reciente con otra tabla gana al pliego
         const hAdT = Docs.hechosDeTexto(txtPasto.replace("De 1 hasta 2 75%", "De 1 hasta 2 100%").replace("De 3 hasta 4 120%", "De 3 hasta 4 130%"), { tipo: "adenda" });
-        const eAd = Docs.loQueDicen({ ...docsTabla, leidos: { ...docsTabla.leidos, "9": { nombre: "Adenda 1.pdf", tipo: "adenda", tipo_legible: "Adenda", hechos: hAdT } } }, { perfilObj: PERF_T, presupuestoCOP: PRES_T, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_experiencia_general");
+        const eAd = Docs.loQueDicen({ ...docsTabla, leidos: { ...docsTabla.leidos, "9": { nombre: "Adenda 1.pdf", tipo: "adenda", tipo_legible: "Adenda", hechos: hAdT } } }, { perfilObj: PERF_T, presupuestoCOP: PRES_T, salarios: SALARIOS_2026, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_experiencia_general");
         assert.ok(eAd && Math.abs(eAd.valor - PT) < 1e-9 && /Adenda/.test(eAd.documento), `la tabla de la adenda manda: ${eAd && eAd.valor_legible} · ${eAd && eAd.documento}`);
         // los lotes con otra numeración se cuentan: con ellos la tabla no se multiplica por el total
         const DF = require("../lib/diff.js");
         assert.deepStrictEqual(["LOTE No. 01 vías\nLOTE No. 02 andenes", "LOTE I\nLOTE II", "LOTE UNO\nLOTE DOS", "Lote 1\nLote 2", "el lote de terreno y el lote 1"].map(DF.lotesDe), [2, 2, 2, 2, 1], "lotesDe con ceros, romanos y palabras");
         // una cifra leída en una línea manda; sin presupuesto o por lotes, no hay cifra
         const hLinea = Docs.hechosDeTexto(`${txtPasto}\f38\nExperiencia general: 900 SMMLV\n`, { tipo: "pliego" });
-        const eLinea = Docs.loQueDicen({ ...docsTabla, leidos: { "1": { ...docsTabla.leidos["1"], hechos: hLinea } } }, { perfilObj: PERF_T, presupuestoCOP: PRES_T, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_experiencia_general");
+        const eLinea = Docs.loQueDicen({ ...docsTabla, leidos: { "1": { ...docsTabla.leidos["1"], hechos: hLinea } } }, { perfilObj: PERF_T, presupuestoCOP: PRES_T, salarios: SALARIOS_2026, tipoContrato: "Obra" }).hechos.find((x) => x.clave === "requisito_experiencia_general");
         assert.ok(eLinea && eLinea.valor === 900 && !eLinea.desde_tabla, "la cifra de una línea manda sobre la tabla");
         assert.strictEqual(expT(PERF_T, { presupuestoCOP: null }), null, "sin presupuesto, la tabla no da cifra");
         const hSoloExp = Docs.hechosDeTexto(`${txtPasto}\f38\nExperiencia: 900 SMMLV\n`, { tipo: "pliego" });
-        const eSoloExp = Docs.loQueDicen({ ...docsTabla, leidos: { "1": { ...docsTabla.leidos["1"], hechos: hSoloExp } } }, { perfilObj: PERF_T, presupuestoCOP: PRES_T, tipoContrato: "Obra" }).hechos;
+        const eSoloExp = Docs.loQueDicen({ ...docsTabla, leidos: { "1": { ...docsTabla.leidos["1"], hechos: hSoloExp } } }, { perfilObj: PERF_T, presupuestoCOP: PRES_T, salarios: SALARIOS_2026, tipoContrato: "Obra" }).hechos;
         assert.ok(!eSoloExp.some((x) => x.desde_tabla) && eSoloExp.some((x) => x.clave === "requisito_experiencia_smmlv" && x.valor === 900), "una cifra de experiencia sin decir cuál también manda sobre la tabla");
         // la guía: la casilla lleva cada fila y lo que le toca a usted
         const filaT = { ...baseD, id_del_proceso: "CO1.REQ.11039338", precio_base: String(PRES_T), modalidad_de_contratacion: "Selección Abreviada de Menor Cuantía" };
@@ -39367,7 +40359,7 @@ async function main() {
           const exp = await invocar(apu, `/api/apu/ia?expediente=1&id=${idIa}&perfil=helder`, CAB_TOKEN, { metodo: "GET" });
           assert.strictEqual(exp.status, 200);
           const ins = exp.cuerpo.instrucciones;
-          assert.ok(/quince años de experiencia/.test(ins) && /Medellín, ANTIOQUIA, Colombia/.test(ins) && /Adecuación de oficinas/.test(ins) && /\$1\.750\.905/.test(ins) && /factor prestacional: 58\.29 % nominal/.test(ins) && /METODOLOGÍA OBLIGATORIA/.test(ins) && /COSTO DIRECTO/.test(ins), "el prompt del dueño lleva el contexto de la aplicación: obra, lugar, salario mínimo y factor prestacional");
+          assert.ok(/quince años de experiencia/.test(ins) && /Medellín, ANTIOQUIA, Colombia/.test(ins) && /Adecuación de oficinas/.test(ins) && ins.includes(`$${require("../lib/salario_minimo.js").smmlvHoy().toLocaleString("es-CO")} mensuales`) && /factor prestacional: 58\.29 % nominal/.test(ins) && /METODOLOGÍA OBLIGATORIA/.test(ins) && /COSTO DIRECTO/.test(ins), "el prompt del dueño lleva el contexto de la aplicación: obra, lugar, salario mínimo y factor prestacional");
           assert.ok(!/\b(?:vos|tenés|podés)\b/i.test(ins) && !/[\u{1F300}-\u{1FAFF}]/u.test(ins) && /Actúe/.test(ins), "de usted y sin emojis");
           const fl = exp.cuerpo.entrada.filas;
           assert.ok(fl.length === 4 && fl[2].es_titulo === true && fl[2].necesita_precio === false && fl[3].precio_del_archivo === 9000 && fl[3].necesita_precio === false && fl[1].necesita_precio === true && fl[0].precio_actual === 27500 && fl[0].necesita_precio === false, `títulos, precio del archivo y precio propio se declaran: ${JSON.stringify(fl.map((f) => [f.fila, f.es_titulo, f.precio_del_archivo, f.precio_actual, f.necesita_precio]))}`);
@@ -41032,21 +42024,23 @@ async function main() {
            provisionalmente… rige transitoriamente el D. 159/2026» —la etapa intermedia—. El
            Consejo de Estado revocó esa suspensión en jul-2026 (conocido por prensa del
            17-jul-2026; el auto no se leyó desde aquí y la nota LO DECLARA en vez de citarlo). */
-        assert.ok(!/suspendido provisionalmente/.test(P.VERIFICACION.smmlv.fuente),
+        // con el reloj en 2026: desde el 1 de enero la nota es la del decreto nuevo (lib/salario_minimo)
+        const { notaSmmlv, smmlv2026 } = conReloj("2026-09-06T12:00:00-05:00", () => ({ notaSmmlv: P.VERIFICACION.smmlv.fuente, smmlv2026: P.DEFAULTS.smmlv }));
+        assert.ok(!/suspendido provisionalmente/.test(notaSmmlv),
           "la fuente del SMMLV no puede seguir citando la suspensión provisional como estado vigente");
-        assert.ok(/1469\/2025 VIGENTE/.test(P.VERIFICACION.smmlv.fuente) && /revocó/.test(P.VERIFICACION.smmlv.fuente) && /159 de 2026/.test(P.VERIFICACION.smmlv.fuente),
+        assert.ok(/1469\/2025 VIGENTE/.test(notaSmmlv) && /revocó/.test(notaSmmlv) && /159 de 2026/.test(notaSmmlv),
           "la fuente dice que rige el D. 1469/2025, que la suspensión se revocó y qué pasa con el D. 159/2026");
-        assert.ok(/auto no se leyó/.test(P.VERIFICACION.smmlv.fuente), "lo que no se leyó se declara, no se cita como leído");
+        assert.ok(/auto no se leyó/.test(notaSmmlv), "lo que no se leyó se declara, no se cita como leído");
         /* remate H-04 (6-sep-2026): la fecha del auto (9-jul-2026) la publica la misma prensa citada, y el
            auto DEJÓ SIN EFECTO el D. 159/2026 de forma expresa («sin efecto práctico» lo suavizaba); el
            radicado sigue sin anotarse porque el auto no se leyó */
-        assert.ok(/auto del 9-jul-2026/.test(P.VERIFICACION.smmlv.fuente) && /dejó sin efecto el Decreto 159 de 2026/.test(P.VERIFICACION.smmlv.fuente)
-          && !/sin efecto práctico/.test(P.VERIFICACION.smmlv.fuente), `la nota fecha el auto y dice lo que hizo con el D. 159/2026: ${P.VERIFICACION.smmlv.fuente}`);
-        assert.ok(!/radicado\s*[:\d]|11001/.test(P.VERIFICACION.smmlv.fuente), "el radicado no se inventa: el auto no se leyó desde aquí");
+        assert.ok(/auto del 9-jul-2026/.test(notaSmmlv) && /dejó sin efecto el Decreto 159 de 2026/.test(notaSmmlv)
+          && !/sin efecto práctico/.test(notaSmmlv), `la nota fecha el auto y dice lo que hizo con el D. 159/2026: ${notaSmmlv}`);
+        assert.ok(!/radicado\s*[:\d]|11001/.test(notaSmmlv), "el radicado no se inventa: el auto no se leyó desde aquí");
         const metodSmmlv = fs.readFileSync(path.join(__dirname, "..", "docs", "metodologia.md"), "utf8");
         assert.ok((metodSmmlv.match(/9-jul-2026/g) || []).length >= 2 && !/sin efecto práctico/.test(metodSmmlv),
           "docs/metodologia.md fecha el auto en sus dos filas y no suaviza lo que hizo con el D. 159/2026");
-        assert.strictEqual(P.DEFAULTS.smmlv, 1750905, "el valor no cambia: el decreto transitorio traía el mismo");
+        assert.strictEqual(smmlv2026, 1750905, "el valor de 2026 no cambia: el decreto transitorio traía el mismo");
         assert.ok(!/suspendido provisionalmente\*\* por el Consejo/.test(fs.readFileSync(path.join(__dirname, "..", "docs", "metodologia.md"), "utf8")),
           "docs/metodologia.md publica la misma etiqueta que la API: tampoco puede citar la suspensión como vigente");
 
@@ -46715,7 +47709,7 @@ async function main() {
              que la empresa se permite», y `tope_smmlv` daba ESE MISMO tope con una
              multiplicación por el SMMLV. Se comprueba sobre la respuesta ENTERA. */
           {
-            const { PERFILES: PERF_T, SMMLV: SMMLV_T } = require("../lib/perfiles.js");
+            const { PERFILES: PERF_T } = require("../lib/perfiles.js"); const SMMLV_T = require("../lib/salario_minimo.js").smmlvHoy();
             // sin tope (26-sep-2026) no hay nada que despejar; la cerca sigue viva para el día que haya uno
             const topeCop = PERF_T.helder.topeSMMLV == null ? null : PERF_T.helder.topeSMMLV * SMMLV_T;
             assert.ok(topeCop == null || !JSON.stringify(sinT.cuerpo).includes(String(topeCop)),
@@ -47794,7 +48788,7 @@ async function main() {
       assert.ok(/no la reparte por el porcentaje de participación/.test(advK) && /la experiencia de cada uno se mide contra su parte del presupuesto, así que el reparto la mueve/.test(advK), advK);
       {
         const { crp } = require("../lib/capacidad.js");
-        const SMk = require("../lib/perfiles.js").SMMLV;
+        const SMk = require("../lib/salario_minimo.js").smmlvHoy();
         const kCon = (s) => crp({ integrantes: [{ perfil: PF.helder, perfilId: "helder", participacion: s }, { perfil: PF.pics, perfilId: "pics", participacion: 1 - s }] }, 4000 * SMk);
         assert.ok(kCon(0.5) != null && Math.abs(kCon(0.5) - kCon(0.8)) > 1e6, `el reparto mueve la capacidad del consorcio: ${kCon(0.5)} a 50/50, ${kCon(0.8)} a 80/20`);
       }
@@ -48464,7 +49458,11 @@ async function main() {
       assert.strictEqual(adH.cambios.find((c) => c.campo === "precio_base").afecta, false, "la misma adenda afecta a un perfil y no a otro: la reevaluación es por perfil");
       assert.strictEqual(A.evaluarAdendas({ ...fila, _cambios: undefined }, "helder"), null, "sin cambios no viaja nada");
       // por el listado: las filas con cambios llevan `adendas` con esa forma (si el corpus de prueba trae reescrituras)
-      const rl = await invocar(oportunidades, "/api/oportunidades?perfil=helder&por_pagina=100&incluir_cerradas=1&solo_viables=false", CAB_TOKEN);
+      const { hecho: rl, veces } = await contandoPedidos(() => { require("module"); return invocar(oportunidades, "/api/oportunidades?perfil=helder&por_pagina=100&incluir_cerradas=1&solo_viables=false", CAB_TOKEN); });
+      /* …y es la lista en que se cuentan los pedidos. Una vez por consulta está bien; por fila serían decenas o cientos: tiene 76 obras
+         por cada mes corrido del año, así que 76 es lo menos que trae (en enero) */
+      assert.ok(veces.get("tests/e2e.js → module") === 1 && rl.cuerpo.total > 50, `premisa: el contador cuenta y la lista es larga → ${rl.cuerpo.total}`);
+      assert.deepStrictEqual([...veces].filter(([, k]) => k > 5), [], "ninguna fila de la lista vuelve a pedir un módulo: lo que corre por fila lo pide con lib/diferida");
       for (const f of rl.cuerpo.resultados) if (f.adendas) { assert.ok(Array.isArray(f.adendas.cambios) && typeof f.adendas.le_afecta === "boolean" && /reglas/.test(f.adendas.resumen)); }
       /* ---- (2) el diff del texto: habilitantes numéricos y reevaluación ---- */
       const t1 = "PLIEGO DE CONDICIONES\nREQUISITOS HABILITANTES\nCapital de trabajo: mayor o igual a $650.000.000\nÍndice de liquidez mayor o igual a 1,5\nNivel de endeudamiento menor o igual a 60%\nExperiencia: 2.500 SMMLV\nPlazo de ejecución: diez (10) meses\nCRONOGRAMA\nCierre y presentación de ofertas: 25 de agosto de 2026\nAudiencia de adjudicación: 10/09/2026\nOtro párrafo que no cambia y sirve de relleno para el texto del pliego.";
@@ -56225,7 +57223,7 @@ async function main() {
          FALLA contra el árbol anterior. */
       {
         const Rp = require("../lib/reparto.js");
-        const SMMLV_DC = require("../lib/perfiles.js").SMMLV;
+        const SMMLV_DC = require("../lib/salario_minimo.js").smmlvHoy();
         const pics = PERFILES_DC.pics, helder = PERFILES_DC.helder;
         const reqG = Dfx.REQUISITOS.find((r) => r.id === "experiencia_general");
         const ctx = (perfil, pres, tipo) => ({ perfil, presupuestoSMMLV: pres, tipoContrato: tipo });
@@ -56834,6 +57832,13 @@ async function main() {
           assert.ok(html.includes(esperado), `el pintado tiene que contener «${esperado}»`);
         }
         assert.ok(!/<script/.test(html), "todo string del modelo pasa por esc()");
+        /* LOS DOS SALARIOS MÍNIMOS (27-dic-2026): la nota va con su lectura, escapada, y una sola vez: la misma línea del pliego
+           puede dar «experiencia» y «experiencia general», y salía repetida */
+        {
+          const lectura = (id, nota_del_anio) => ({ id, etiqueta: id, tipo: "smmlv", valor: 500, valor_del_perfil: 285, cumple_segun_la_app: "revisar", pagina: 22, ...(nota_del_anio ? { nota_del_anio } : {}) });
+          const veces = (lecturas) => (pintarDictamen({ ...fixture, lecturas }, { MARCA, esc: escF }).match(/data-dictamen-anio>[^<]*</g) || []);
+          assert.deepStrictEqual(veces([lectura("experiencia_smmlv", "Nota <uno>"), lectura("experiencia_general", "Nota <uno>"), lectura("experiencia_especifica", "Nota dos"), lectura("liquidez")]), ["data-dictamen-anio>Nota &lt;uno&gt;<", "data-dictamen-anio>Nota dos<"]);
+        }
         /* EL RASTRO DE LECTURA (5-nov-2026, proceso 5.3): la cita comprobada contra un texto mal leído se manda a verificar
            en el PDF, con el porqué; sin indicios no se dice nada; nada se aparta */
         {
@@ -66614,7 +67619,7 @@ async function main() {
     const ConsIP = require("../lib/consorcio.js");
     const RepIP = require("../lib/reparto.js");
     const { tuteoEn: tuteoIP, RE_EMOJI_UI: emojiIP } = require("../lib/lenguaje_pantalla.js");
-    const PIP = PfIP.PERFILES, SMIP = PfIP.SMMLV;
+    const PIP = PfIP.PERFILES, SMIP = SM_2026;
     assert.strictEqual(PIP.juntos.capitalTrabajo, 936199572, "premisa: el consorcio fijo suma los capitales de trabajo (743.108.684 + 193.090.888)");
     assert.deepStrictEqual(PIP.juntos.integrantes.map((i) => [i.perfilId, i.participacion]), [["helder", 0.5], ["genesis", 0.5]], "premisa: el consorcio fijo es 50/50");
     const lenguaIP = (t, donde) => { okIP(tuteoIP(String(t || "")) === null, `${donde}: habla de usted → «${t}»`); okIP(!String(t || "").match(emojiIP), `${donde}: sin emoji`); };
@@ -70719,22 +71724,25 @@ okIP(/no los permite el pliego|pliego no lo permite/.test(cP30.nota || ""), `el 
          la frontera dentro de la ventana siempre. */
       {
         const os = require("os");
-        let tmp = null, base = null;
+        let tmp = null, base = null, clonado = false;
         try {
           base = fs.mkdtempSync(path.join(os.tmpdir(), "detekta-base-"));
           tmp = fs.mkdtempSync(path.join(os.tmpdir(), "detekta-superficial-"));
           execFileSync("git", ["clone", "--quiet", "--depth", "1", "file://" + raizM, base], { stdio: ["ignore", "ignore", "ignore"] });
           execFileSync("git", ["-C", base, "-c", "user.name=suite", "-c", "user.email=suite@local", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "frontera de hoy"], { stdio: ["ignore", "ignore", "ignore"] });
           execFileSync("git", ["clone", "--quiet", "--depth", "1", "file://" + base, tmp], { stdio: ["ignore", "ignore", "ignore"] });
-          fs.copyFileSync(path.join(__dirname, "estado.js"), path.join(tmp, "tests", "estado.js"));
+          clonado = true;
+          for (const f of ["estado.js", "routers.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(tmp, "tests", f));
           const salidaSuperficial = execFileSync(process.execPath, [path.join(tmp, "tests", "estado.js")], { encoding: "utf8" });
           const linea = (salidaSuperficial.split("\n").find((l) => l.includes("ritmo de 7 días")) || "").trim();
           if (!/ritmo de 7 días: no medible/.test(linea) || /\+\d+ líneas/.test(linea)) {
             hallazgosMem.push(`en un clon superficial estado.js dice «${linea}»: sin historial que cubra la ventana la cifra se declara no medible, no se inventa contando el archivo entero`);
           }
         } catch (e) {
-          // Sin git o sin permiso para clonar no se afirma nada: se declara y se sigue.
-          console.log("  · (el clon superficial de la comprobación del ritmo no se pudo hacer: " + String(e.message).slice(0, 60) + ")");
+          // Sin git o sin permiso para clonar no se afirma nada: se declara y se sigue. Pero si el clon se hizo y lo que falló
+          // fue estado.js, eso es un hallazgo: así se calló un día entero que le faltaba un archivo (27-dic-2026).
+          if (clonado) hallazgosMem.push(`estado.js no corre en un clon recién hecho: ${String(e.stderr || e.message).slice(0, 300)}`);
+          else console.log("  · (el clon superficial de la comprobación del ritmo no se pudo hacer: " + String(e.message).slice(0, 60) + ")");
         } finally {
           if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
           if (base) fs.rmSync(base, { recursive: true, force: true });
@@ -70764,6 +71772,7 @@ okIP(/no los permite el pliego|pliego no lo permite/.test(cP30.nota || ""), `el 
     throw new Error(`E2E_SOLO=«${process.env.E2E_SOLO}» no casa con ningún bloque de los ${BLOQUES.length} que hay. `
       + "Vea los rótulos con `node tests/e2e.js --indice`. Un filtro que no casa no es una corrida en verde: es un filtro mal escrito.");
   }
+  assert.deepStrictEqual(salidasALaRed, [], `la suite no sale a la red: falta simular ${salidasALaRed.length} consulta(s)`);
   /* El cierre se imprime por `logReal`: en silencio, el aviso de que la corrida
      fue PARCIAL no puede quedarse en el buffer — es justo lo que hay que ver. */
   if (SOLO) {

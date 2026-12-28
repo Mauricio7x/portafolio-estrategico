@@ -42,7 +42,7 @@ const MAX_INTENTOS_OCR = 3;       // lecturas EN TOTAL de un documento al que le
 const PUBLIC = path.join(__dirname, "..", "public");
 const TIPOS = { ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css", ".json": "application/json", ".csv": "text/csv", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
 /* lo que sirve para la regla del precio (la misma de la ventana de la entidad: licitación o menor cuantía con 3 o más
-   ofertas), cerrado desde 2025 (`dmgg-8hin` solo trae archivos cargados desde esa fecha) */
+   ofertas), cerrado desde 2025, como en la ventana de la entidad (`DESDE_INDICE`) */
 const util = (p) => /^CO1\.(REQ|PPI|NTC)\./.test(String(p.id || "")) && String(p.fecha_adjudicacion || "") >= "2025-01-01"
   && /licitaci|menor cuant/i.test(String(p.modalidad || "")) && Number(p.numero_ofertas) >= 3;
 

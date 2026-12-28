@@ -4569,7 +4569,7 @@
      de Mis procesos, solo de las páginas que traen imágenes). Las tablas las interpreta la lectura automática de
      cada madrugada: la ventana lo dice, no promete un resultado al instante. */
   let entidadAbierta = null;
-  const DESDE_INDICE = "2025-01-01";   // datos.gov.co publica el índice de archivos desde el 1-ene-2025
+  const DESDE_INDICE = "2025-01-01";   // los procesos más viejos ya no dicen cómo evalúa hoy la entidad (sus archivos también están: lib/conjuntos_por_anio.js)
   const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
   /* los procesos que ya se intentaron en esta visita (leídos, sin documento o ya en cola): la segunda pulsación sigue
      con los siguientes en vez de bajar y pasar por OCR los mismos (revisión adversaria del 26-oct-2026) */
@@ -7450,7 +7450,11 @@
     return "Si el pliego suma los balances de las dos, como el pliego tipo, la parte que pone cada una no cambia los indicadores; si los calcula según la parte de cada una, sí los cambia. En lo leído no está cuál usa, así que las casillas exigen que cumpla de todas las maneras.";
   }
   function abrirSimuladorSocio(id) {
-    const caja = cajaSocioDe(id);
+    let caja = cajaSocioDe(id);
+    /* EL SIMULADOR VIVE EN LA SECCIÓN «exige» (27-dic-2026). El Resumen pinta el mismo enlace debajo de la cita del pliego y ahí
+       no hay caja donde abrirlo: la pulsación no hacía nada (comprobado en Chromium). Se pasa a esa sección y se abre ahí. */
+    const pasar = !caja && !!(segExpDatos && segExpDatos.proceso && segExpDatos.proceso.id === id);
+    if (pasar) { segExpSeccion = "exige"; pintarExpediente(); caja = cajaSocioDe(id); }
     if (!caja) return;
     caja.classList.remove("hidden");
     const actual = $("f-perfil").value;
@@ -7470,6 +7474,7 @@
     }
     abrirPliegues(caja);
     caja.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (pasar) { caja.tabIndex = -1; try { caja.focus({ preventScroll: true }); } catch { /* sin foco */ } }   // el enlace que se tocó ya no está en pantalla
   }
   /* QUITAR LA CLASE `hidden` NO BASTA SI LA CAJA VIVE DENTRO DE UN PLIEGUE
      CERRADO (6-sep-2026). La caja del socio se pinta dentro de «Todo lo demás»
@@ -7676,8 +7681,11 @@
     const chip = (rotulo, pasa, estado = null) => { const [clr, eti] = T.ESTADO_REQ[estado && T.ESTADO_REQ[estado] ? estado : pasa ? "cumple" : "no_cumple"]; return `<span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs" style="background: var(--bg-card); border: 1px solid var(--border);"><span class="${clr}" aria-hidden="true">●</span>${rotulo}: <span class="${clr}">${esc(eti)}</span></span>`; };
     const verificado = pa ? `<div class="mt-2 flex flex-wrap gap-1.5">${chip(CHIP_REQ.registro, pa.p1_rup, estadoPa("registro"))}${chip(CHIP_REQ.capacidad, pa.p2_k, estadoPa("capacidad"))}${chip(CHIP_REQ.caja, pa.p3_caja, estadoPa("caja"))}</div><p class="mt-1 text-[11px] text-gray-500">Lo que la aplicación verifica con los dos registros juntos; no son los requisitos del pliego.</p>` : "";
     const rec = r.recomendacion || null;
-    /* con recomendación, sus avisos ya dicen lo del porcentaje mínimo: no se repite */
+    /* con recomendación, sus avisos ya dicen lo del porcentaje mínimo y lo del año del salario: no se repite */
     const avisos = rec ? "" : (r.advertencias || []).filter((a) => /porcentaje mínimo/.test(a)).map((a) => `<li>Atención: ${esc(a)}</li>`).join("");
+    /* el proceso cruza el 1 de enero y este reparto cumple con el salario mínimo de un año y con el del otro no se sabe
+       (lib/consorcio, `nota_del_anio`): explica la línea ámbar de arriba, así que va con ella y no en la lista gris */
+    const notaAnio = !rec && r.nota_del_anio ? `<p class="mt-1 text-xs text-amber-700" data-reparto-anio>${esc(r.nota_del_anio)}</p>` : "";
     /* EL SIMULACRO (PLAN_X20, tanda 4): un reparto que el pliego prohíbe se dice EN ROJO y siempre, con o sin
        recomendación: es lo que dejó no habilitada la oferta a la Universidad Pedagógica (65/35 con el 40 % pedido) */
     const noCumpleReparto = (r.participacion_pliego || []).filter((j) => j && j.estado === "no_cumple")
@@ -7690,6 +7698,7 @@
     const lineaVr = vr && vr.frase ? `<p class="mt-1 text-sm font-medium ${claseVr}" data-veredicto-reparto>${esc(vr.frase)}</p>` : "";
     return `${encabezado}
       ${lineaVr}
+      ${notaAnio}
       ${bloqueRec}
       ${filas ? `<ul class="mt-1.5 space-y-1 text-sm">${filas}</ul>` : ""}
       <p class="mt-2 text-sm font-medium">${esc(frase)}</p>
@@ -14762,6 +14771,8 @@
     if (!r || !r.ok) { msgPar("No se pudieron leer los parámetros de costo.", "error"); return; }
     PARAMETROS = r;
     pintarParametrosForm(r);
+    // lo guardado trae el salario mínimo de otro año: el servidor ya usa el de hoy y aquí se dice
+    if (r.aviso && r.fuente === "redis") msgPar(r.aviso);
   }
   async function guardarParametros() {
     if (!PARAMETROS || !PARAMETROS.parametros) { msgPar("Los parámetros todavía no cargaron: espere un momento e intente de nuevo.", "error"); return; }
