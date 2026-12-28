@@ -3,6 +3,7 @@
    Solo MIDE: nada de aquí lo llama la aplicación. Cada exclusión lleva su motivo y se
    cuenta; «sin dato» jamás se vuelve cero (la ausencia se descarta ANTES de convertir). */
 const { norm } = require("../../lib/semantica");
+const { fueraDeRango } = require("../../lib/ofertas");
 
 /* Mapeo DECLARADO de modalidades de p6dx (inventario medido el 17-oct-2026). Mínima va
    aparte: se adjudica por menor precio, no por fórmula. Desconocida → «otra» (inerte). */
@@ -183,8 +184,9 @@ function limpiarOfertas(ofertas, precioBase, rescate = null) {
     if (vistos.has(k)) { if (vistos.get(k) !== o._ds) ex.duplicada_entre_datasets++; else ex.duplicada++; continue; }
     vistos.set(k, o._ds);
     if (base === null || base <= 0) { ex.sin_precio_base++; continue; }
-    if (v >= base + 1) { ex.sobre_base++; continue; }   // tolerancia de centavos: ver arriba
-    const rescatada = v < 0.5 * base;
+    const fuera = fueraDeRango(v, base);   // la regla vive en lib/ofertas (la llama también la pantalla)
+    if (fuera === "sobre_presupuesto") { ex.sobre_base++; continue; }   // tolerancia de centavos: ver arriba
+    const rescatada = fuera === "bajo_mitad";
     if (rescatada) { if (!rescatable(v, base, rescate)) { ex.bajo_50++; continue; } ex.rescatada_bajo_50++; }
     if (!porProv.has(p)) porProv.set(p, new Set());
     porProv.get(p).add(v);

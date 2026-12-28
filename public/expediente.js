@@ -1148,16 +1148,36 @@
         ? "Este proceso tiene varios lotes o fases con ofertas y la fuente no dice a cuál corresponde cada una: por eso no se les da puesto ni se comparan con el presupuesto; la lista va de la más baja a la más alta solo para leerla."
         : "No se pudo saber si este proceso tiene varios lotes: por eso las ofertas no reciben puesto ni se comparan con el presupuesto.");
     } else {
-      lineas.push(n
-        ? `${cuantas}. La más baja: <strong>${esc(pesos(o.mas_baja_cop))}</strong>${esc(frente(o.mas_baja_por_debajo_pct))}${o.mediana_cop != null ? `; la del medio: <strong>${esc(pesos(o.mediana_cop))}</strong>${esc(frente(o.mediana_por_debajo_pct))}` : ""}.`
-        : `${cuantas}, ninguna con su valor.`);
+      /* las que quedan fuera de rango (lib/ofertas.fueraDeRango) no entran en «la más baja» ni en el puesto, y se dice
+         cuántas son y por qué: siguen en la lista */
+      const f = o.fuera_de_rango || {}, bajas = f.bajo_mitad || 0, altas = f.sobre_presupuesto || 0;
+      const comparables = o.comparables != null ? o.comparables : n;
+      lineas.push(!n
+        ? `${cuantas}, ninguna con su valor.`
+        : !comparables
+          ? `${cuantas}. Ninguna está entre la mitad del presupuesto y el presupuesto, así que no se dice cuál es la más baja.`
+          : `${cuantas}. La más baja: <strong>${esc(pesos(o.mas_baja_cop))}</strong>${esc(frente(o.mas_baja_por_debajo_pct))}${o.mediana_cop != null ? `; la del medio: <strong>${esc(pesos(o.mediana_cop))}</strong>${esc(frente(o.mediana_por_debajo_pct))}` : ""}.`);
+      const total = bajas + altas;
+      if (total > 0) {
+        const queda = total === 1 ? "1 oferta queda" : `${total} ofertas quedan`;
+        const porque = bajas && altas ? `: ${bajas} ${bajas === 1 ? "vale" : "valen"} menos de la mitad del presupuesto y ${altas} más que él. Siguen`
+          : ` por valer ${bajas ? "menos de la mitad del presupuesto" : "más que el presupuesto"}; ${total === 1 ? "sigue" : "siguen"}`;
+        lineas.push(`${queda} fuera de la comparación${porque} en la lista.`);
+      }
     }
     const gan = (o.ganadores || []).filter((g) => g && g.nombre);
     if (gan.length === 1) lineas.push(`Ganó ${esc(gan[0].nombre)}${gan[0].valor_cop != null ? ` con ${esc(pesos(gan[0].valor_cop))}` : ""}.`);
     else if (gan.length > 1) lineas.push(`Se adjudicó a ${gan.length}: ${esc(gan.map((g) => g.nombre).join(", "))}.`);
     const s = o.su_oferta;
     if (s && s.puesto != null) {
-      lineas.push(`La suya${s.por_nit ? " (reconocida por el NIT de su empresa)" : ""}, ${esc(pesos(s.valor_cop))}, ${s.puesto === 1 ? "es la más baja" : `quedó de número ${s.puesto} de la más baja a la más alta`}, entre ${s.de}.`);
+      /* con ofertas apartadas, «la más baja» es de las que se comparan: hay otra más baja publicada */
+      const aparte = !!(o.fuera_de_rango && (o.fuera_de_rango.bajo_mitad || o.fuera_de_rango.sobre_presupuesto));
+      const cual = `La suya${s.por_nit ? " (reconocida por el NIT de su empresa)" : ""}, ${esc(pesos(s.valor_cop))}`;
+      /* «es la más baja, entre 1» no dice nada: con una sola que se compara, se dice que es la única */
+      lineas.push(s.de === 1 ? `${cual}, es la única ${aparte ? "que se compara por precio" : "publicada con su valor"}.`
+        : `${cual}, ${s.puesto === 1 ? "es la más baja" : `quedó de número ${s.puesto} de la más baja a la más alta`}, entre ${s.de}${aparte ? " que se comparan" : ""}.`);
+    } else if (s && s.fuera_de_rango) {
+      lineas.push(`La suya, ${esc(pesos(s.valor_cop))}, está publicada, pero queda ${s.fuera_de_rango === "bajo_mitad" ? "por menos de la mitad del presupuesto" : "por encima del presupuesto"}: no se le da puesto.`);
     } else if (s) {
       lineas.push(`La suya, ${esc(pesos(s.valor_cop))}, no coincide al peso con ninguna oferta publicada. Si la cifra que anotó no es la exacta, corríjala en «Resumen» para ver en qué puesto quedó.`);
     }
@@ -1172,7 +1192,7 @@
     const celdaPct = (pct) => pct == null ? "—" : pct >= 0 ? `${esc(String(pct).replace(".", ","))} % por debajo` : `${esc(String(-pct).replace(".", ","))} % por encima`;
     const filas = (o.ofertas || []).map((x) => `<tr class="align-top">
         <td class="py-1 pr-3 text-right num">${x.puesto != null ? x.puesto : "—"}</td>
-        <td class="py-1 pr-3">${esc(x.proponente || "Sin nombre publicado")}${x.adjudicada ? ` <span class="font-medium text-emerald-700">● Ganó</span>` : ""}${x.propia ? ` <span class="font-medium text-blue-700">● La suya</span>` : ""}</td>
+        <td class="py-1 pr-3">${esc(x.proponente || "Sin nombre publicado")}${x.adjudicada ? ` <span class="font-medium text-emerald-700">● Ganó</span>` : ""}${x.propia ? ` <span class="font-medium text-blue-700">● La suya</span>` : ""}${x.fuera_de_rango ? ` <span class="text-gray-500">(no se compara)</span>` : ""}</td>
         <td class="py-1 pr-3 text-right num">${x.valor_cop != null ? esc(pesos(x.valor_cop)) : "sin valor publicado"}</td>
         <td class="py-1 text-right num">${celdaPct(x.por_debajo_del_presupuesto_pct)}</td>
       </tr>`).join("");

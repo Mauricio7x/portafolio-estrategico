@@ -2464,6 +2464,20 @@ async function main() {
       assert.ok(c0.resultados.every((l) => ["baja", "media", "alta"].includes(l.competencia_entidad.nivel)), "control: con el índice leído las tres entidades se clasifican");
       assert.strictEqual(c0.indice_competencia.leido, true, "control: `leido: true`");
 
+      /* 28-dic-2026: la línea «Comprobado» sale de la meta del índice y viaja en la fila, solo donde hay una frase que comprobar */
+      {
+        const tr = c0.resultados.find((l) => l.entidad === "ALCALDÍA DE IBAGUÉ").competencia_entidad.por_tamano.tramo;
+        const celda = (base, alta) => ({ base, tres: { alta, media: [0, 0], baja: [0, 0] }, una: {}, dos: {} });
+        await escribirJSON(rL, CLAVES.indiceMeta, { ...metaL, comprobacion: { desde: "2025-01", hasta: "2025-06",
+          por_segmento: { [`licitacion|${tr}`]: celda([200, 100, 50], [150, 120]), [`licitacion|${(tr + 1) % 5}`]: celda([200, 10, 10], [150, 30]) } } });
+        const cK = await listarT();
+        const de = (n) => cK.resultados.find((l) => l.entidad === n).competencia_entidad.por_tamano;
+        assert.strictEqual(de("ALCALDÍA DE IBAGUÉ").comprobado, "Comprobado desde enero de 2025: con un historial donde 8 de cada 10 o más fueron así, volvió a pasar en 120 de 150 procesos de licitación de ese tamaño; en general, en 50 de cada 100.",
+          `la línea viaja en la fila (MUTACIÓN: la lista sin pasar la comprobación) → ${JSON.stringify(de("ALCALDÍA DE IBAGUÉ"))}`);
+        assert.ok(de("HOSPITAL CENTRAL DE LA POLICIA").frase && !("comprobado" in de("HOSPITAL CENTRAL DE LA POLICIA")), "un reparto sin mayoría no afirma nada: sin línea");
+        await escribirJSON(rL, CLAVES.indiceMeta, metaL);
+      }
+
       /* 2 · el HGETALL falla (y la meta cambia, para que la memoria caliente no lo tape) */
       romperIndice();
       metaL.construido = new Date(Date.now() + 1000).toISOString();
@@ -11216,6 +11230,69 @@ async function main() {
       const lineaSin = ctx.__tam.lineaCompiten({ competencia_entidad: cUnaGrande });
       assert.ok(!/de sus/.test(lineaSin) && /empresa/.test(lineaSin), `sin frase, la línea de siempre → ${lineaSin}`);
     }
+    /* (28-dic-2026) ¿SE CUMPLE LA FRASE? El índice compara cada proceso con lo que la frase habría dicho con los meses
+       ANTERIORES. Aquí: solo los cinco de UNA en menor cuantía de $150-300 M de septiembre tienen historial (marzo dice «una
+       sola») y en cuatro llegó una. Marzo no se ve a sí mismo (MUTACIÓN: sumar el mes antes de compararlo) */
+    const sc = () => ({ alta: [0, 0], media: [0, 0], baja: [0, 0] });
+    const vacio = { una: sc(), dos: sc(), tres: sc() };
+    assert.deepStrictEqual(metaT.comprobacion.por_segmento, {
+      "abreviada|1": { base: [19, 14, 14], ...vacio, una: { ...sc(), alta: [5, 4] } },
+      "abreviada|3": { base: [2, 0, 0], ...vacio }, "abreviada|4": { base: [6, 0, 0], ...vacio },
+      "licitacion|3": { base: [4, 0, 0], ...vacio }, "minima|0": { base: [4, 4, 4], ...vacio },
+    }, `conteos por modalidad y tamaño (MUTACIÓN: juntar tamaños) → ${JSON.stringify(metaT.comprobacion.por_segmento)}`);
+    assert.deepStrictEqual([metaT.comprobacion.desde, metaT.comprobacion.hasta, metaT.comprobacion.min_casos], ["2025-03", "2025-09", CT.MIN_CASOS_COMPROBADOS]);
+    assert.ok(!("comprobado" in cUna.por_tamano) && !("comprobado" in IC.competenciaDe(idxT, abierta(UNA, "800111222", "Tolima", 240e6), { comprobacion: metaT.comprobacion }).por_tamano),
+      "con cinco casos no se afirma nada");
+    // por tandas, mes a mes, el mismo resultado (la comprobación se guarda con el avance)
+    {
+      const rR = redisT(filasT);
+      let m = null;
+      for (let i = 0; i < 20 && !(m && m.done); i++) m = await IC.construirIndice(rR, { presupuestoMs: 1, reiniciar: i === 0 });
+      assert.deepStrictEqual(m.comprobacion, metaT.comprobacion, `reanudada da lo mismo → ${JSON.stringify(m.comprobacion)}`);
+      // los últimos doce meses publicados, no más: con trece meses de historial, el primero no se comprueba
+      const trece = {};
+      for (let i = 0; i < 13; i++) { const mes = i < 12 ? `2025-${String(i + 1).padStart(2, "0")}` : "2026-01"; trece[mes] = [adj(UNA, "800111222", "Tolima", 200e6, 1, mes)]; }
+      const mt = await IC.construirIndice(redisT(trece), { presupuestoMs: 60000 });
+      assert.deepStrictEqual([mt.comprobacion.desde, mt.comprobacion.hasta, mt.comprobacion.por_segmento["abreviada|1"].base], ["2025-02", "2026-01", [12, 12, 12]], `doce meses → ${JSON.stringify(mt.comprobacion)}`);
+      // los cuatro primeros no traían historial suficiente: de cinco en adelante sí
+      assert.deepStrictEqual(mt.comprobacion.por_segmento["abreviada|1"].una.alta, [9, 9], "del quinto al decimotercero");
+    }
+    // un avance que otra versión llevó sin comprobar se descarta: publicaría aciertos de medio corpus
+    {
+      const rV = redisT(filasT);
+      rV.kv.set(CLAVES.indiceProgreso, comprimir({ iniciado: "2026-12-01T00:00:00.000Z", pendientes: ["2025-09"], acc: {},
+        stats: { filas: 0, contados: 0, sin_adjudicacion: 0, sin_oferentes: 0, meses: 1 }, quienGana: { ...IC.nuevoQuienGana(), meses: 1 }, seg_meses: 1 }));
+      const rv = await IC.construirIndice(rV, { presupuestoMs: 60000 });
+      assert.ok(/comprobar la frase/.test(rv.progreso_descartado || "") && rv.comprobacion.desde === "2025-03", `se empieza de cero → ${rv.progreso_descartado}`);
+    }
+    // la regla y el texto, sueltos (cifras de la medición con la muestra pública)
+    {
+      assert.deepStrictEqual([[11, 10, 10], [8, 5, 2], [6, 0, 0], [8, 4, 1], [3, 3, 3], null].map(CT.claseDeFrase), ["una", "dos", "tres", null, null, null]);
+      assert.deepStrictEqual([CT.fuerzaDe([10, 8, 8], "una"), CT.fuerzaDe([9, 6, 6], "una"), CT.fuerzaDe([7, 4, 4], "una"), CT.fuerzaDe([8, 5, 2], "dos"), CT.fuerzaDe([10, 1, 0], "tres")],
+        ["alta", "media", "baja", "baja", "alta"], "8 de cada 10 o más; de 2 de cada 3 a menos de 8; y el resto de la mitad");
+      const q = (alta = [0, 0], media = [0, 0], baja = [0, 0]) => ({ alta, media, baja });
+      const comp = { desde: "2026-01", por_segmento: {
+        "abreviada|1": { base: [2593, 1687, 1256], una: q([260, 220], [200, 130], [99, 50]), dos: q([150, 120]), tres: q([240, 219]) },
+        "abreviada|4": { base: [200, 40, 18], una: q([150, 30]), dos: q(), tres: q() },
+        "licitacion|4": { base: [892, 232, 149], una: q(), dos: q(), tres: q([230, 222]) } } };
+      const f = (c, mod = "abreviada", t = 1, x = comp) => CT.fraseComprobada(x, mod, t, c);
+      const desde = "Comprobado desde enero de 2026: con un historial", de = "procesos de menor cuantía de ese tamaño";
+      assert.strictEqual(f([11, 10, 10]), `${desde} donde 8 de cada 10 o más fueron así, volvió a pasar en 220 de 260 ${de}; en general, en 48 de cada 100.`);
+      assert.strictEqual(f([9, 6, 6]), `${desde} donde entre 2 de cada 3 y 8 de cada 10 fueron así, volvió a pasar en 130 de 200 ${de}; en general, en 48 de cada 100.`,
+        "una mayoría menos clara se compara con las de su misma fuerza (MUTACIÓN: todas juntas)");
+      assert.strictEqual(f([11, 10, 10], "abreviada", 4), `${desde} donde 8 de cada 10 o más fueron así, volvió a pasar en 30 de 150 ${de}; en general, en 9 de cada 100.`,
+        "cada tamaño con lo suyo: en más de $1.000 millones una sola oferta es rara (revisión adversaria del 28-dic-2026)");
+      assert.strictEqual(f([10, 9, 0]), `${desde} donde 8 de cada 10 o más fueron así, volvió a pasar en 120 de 150 ${de}; en general, en 65 de cada 100.`);
+      assert.strictEqual(f([6, 0, 0]), `${desde} donde 8 de cada 10 o más fueron así, volvió a pasar en 219 de 240 ${de}; en general, en 35 de cada 100.`);
+      assert.deepStrictEqual([f([7, 4, 4]), f([11, 10, 10], "licitacion", 4), f([8, 4, 1]), f([11, 10, 10], "minima"), f([11, 10, 10], "abreviada", null), f([11, 10, 10], "abreviada", 1, null),
+        f([11, 10, 10], "abreviada", 1, { ...comp, desde: null }), f([11, 10, 10], "abreviada", 1, { desde: "2026-01", por_segmento: { "abreviada|1": { base: [2593, 1687, 1256], una: q([380, 381]), dos: q(), tres: q() } } })],
+        [null, null, null, null, null, null, null, null], "con 99 casos, sin casos, sin mayoría, sin medición, sin tamaño, sin fecha o con un conteo imposible, no se dice nada");
+      assert.strictEqual(CT.fraseComprobada({ ...comp, por_segmento: { "otra_cosa|1": comp.por_segmento["abreviada|1"] } }, "otra_cosa", 1, [11, 10, 10]),
+        `${desde} donde 8 de cada 10 o más fueron así, volvió a pasar en 220 de 260 procesos de ese tamaño; en general, en 48 de cada 100.`, "sin nombre de modalidad no queda un espacio suelto");
+      // la tarjeta: el hecho y, debajo, cuántas veces se cumplió; escapado
+      const lc = appEnVm(["lineaCompiten"]).lineaCompiten({ competencia_entidad: { nivel: "baja", por_tamano: { frase: "Una sola oferta en 10 de sus 11 procesos de menor cuantía.", comprobado: "Comprobado <x> 294 de 380." } } });
+      assert.strictEqual(lc, "<span><b>Una sola oferta</b> en 10 de sus 11 procesos de menor cuantía.</span><span class=\"t-comprobado\" data-comprobado>Comprobado &lt;x&gt; 294 de 380.</span>", `la tarjeta → ${lc}`);
+    }
     // las frases, sueltas
     assert.strictEqual(CT.frasePorTamano([3, 3, 3], "abreviada", 0), null, "con menos de cuatro procesos no hay frase");
     assert.strictEqual(CT.frasePorTamano([8, 5, 2], "abreviada", 2), "Una o dos ofertas en 5 de sus 8 procesos de menor cuantía de $300 a $500 millones.");
@@ -12356,13 +12433,16 @@ async function main() {
     assert.deepStrictEqual([o2.via.tipo, o2.via.participacion_pct, o2.resultado, o2.adjudicatario, o2.puesto_por_precio, o2.ofertas_en_el_proceso], ["consorcio", null, "otro", "YESID NINCO POLANIA", 3, 4],
       "en consorcio, sin porcentaje porque usted tiene dos consorcios con ese nombre (90 % y 60 %): no se elige");
     assert.deepStrictEqual([o4.via.participacion_pct, o4.resultado], [40, "sin_dato"], "un consorcio único con ese nombre lleva su porcentaje; sin fila de resultado es «sin dato», no «perdió»");
-    assert.deepStrictEqual(r.tablero, [{ ano: "2026", ofertas: 1, ganadas: 0, con_resultado: 0, sin_resultado: 1, puesto_mediano: 2 }, { ano: "2025", ofertas: 2, ganadas: 1, con_resultado: 2, sin_resultado: 0, puesto_mediano: 3 }],
+    assert.deepStrictEqual([o4.puesto_por_precio, o4.sin_puesto], [null, "sin_lectura"], "sin fila del proceso no se sabe si tiene lotes: sin puesto, como en Mis procesos (MUTACIÓN: entre todas)");
+    assert.deepStrictEqual(r.tablero, [{ ano: "2026", ofertas: 1, ganadas: 0, con_resultado: 0, sin_resultado: 1, puesto_mediano: null }, { ano: "2025", ofertas: 2, ganadas: 1, con_resultado: 2, sin_resultado: 0, puesto_mediano: 3 }],
       `el tablero por año (el puesto mediano solo con dos o más ofertas en el proceso) → ${JSON.stringify(r.tablero)}`);
+    assert.ok(OP.frasesOfertasPropias({ ok: true, ofertas: r.ofertas, tablero: [{ ano: "2026", ofertas: 2, ganadas: 0, con_resultado: 0, sin_resultado: 2 }] })[0].includes("2026: 2 ofertas, 2 sin resultado conocido."), "«2 sin resultado conocido», no «conocidos»");
     const conSocia = OP.ofertasPropiasDe({ grupos, propias, delProceso, procesos, nits: [H, G] });
     assert.ok(conSocia.ofertas.some((o) => o.identificador === "CO1.RPL.3" && o.via.tipo === "nit" && o.via.nit === G), "con el perfil de los dos, la de la socia sí cuenta, por su NIT");
     const fr = OP.frasesOfertasPropias({ ok: true, ...r });
     assert.ok(/2026: 1 oferta, 1 sin resultado conocido · 2025: 2 ofertas, 1 adjudicada a usted, 1 a otro/.test(fr[0]) && !/2026: 1 oferta, 0 adjudicadas/.test(fr[0]), `«sin dato» no se cuenta como «0 adjudicadas» → ${fr[0]}`);
     assert.ok(fr.some((t) => /La fuente está incompleta/.test(t)), "la frase dice que la fuente está incompleta");
+    assert.ok(fr.some((t) => /no cuenta las ofertas de menos de la mitad del presupuesto/.test(t)) && !fr.some((t) => /entre todas las ofertas/.test(t)), "y entre cuáles se cuenta el puesto: ya no «entre todas»");
     // la consulta: dos pedidos en paralelo por columna, el detalle aparte, y nunca lanza
     const pedidos = [];
     const falsa = (fallaDetalle = false) => async (url) => {
@@ -12437,6 +12517,145 @@ async function main() {
     assert.ok(/reconocida por el nombre del consorcio/.test(htmlMisOfertas({ frases: [], ofertas: [{ ...ofM("otro", null), via: { tipo: "consorcio", nombre: "C", por_nombre: true } }] })) && !/reconocida por el nombre/.test(hM), "la pantalla marca la que se reconoció solo por el nombre");
     assert.deepStrictEqual([causas.length, /0,74 puntos por precio/.test(causas[0]), /no se ha leído/.test(causas[1]), /no debe salir/.test(hM)], [2, true, true, false],
       `la causa sale aunque SECOP II diga «sin adjudicar»; la ganada y la que no tiene resultado ni causa, sin línea → ${JSON.stringify(causas)}`);
+    /* (28-dic-2026) EL TOPE NO CORTA EN SILENCIO: medido en datos.gov.co, una empresa recibía 37 de sus 163 ofertas. Una
+       consulta que llena el tope se repite AGRUPADA y por semestres; si tampoco, la lista se declara incompleta */
+    {
+      const OT = OP.TOPE_CRUDO;
+      const llena = Array.from({ length: OT }, () => propias[0]);   // la misma oferta repetida llena el tope, como en la fuente
+      const semestres = [];
+      const conTope = (porSemestre) => async (url, op) => {
+        const u = new URL(url), w = u.searchParams.get("$where") || "", g = u.searchParams.get("$group") || "";
+        const resp = (j) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(j), json: async () => j });
+        if (/^nit_del_proveedor/.test(w) && !g) return resp(llena);
+        if (/^\(nit_del_proveedor/.test(w)) { semestres.push({ w, g }); return porSemestre(w, resp); }
+        return falsa()(url, op);
+      };
+      const bien = (w, resp) => resp(/< '2025-01-01/.test(w) ? [propias[0]] : /IS NULL/.test(w) ? [propias[2]] : []);
+      const t = await OP.consultarOfertasPropias([H], { fetchImpl: conTope(bien), tiempoMs: 3000 });
+      assert.ok(t.ok && !t.cortada && !t.aviso && t.ofertas.some((o) => o.identificador === "CO1.RPL.2"),
+        `lo que no cabía en el tope sale por semestres, sin aviso (MUTACIÓN: sin repetir) → ${t.ofertas.map((o) => o.identificador)} ${JSON.stringify(t.cortada)}`);
+      assert.strictEqual(semestres.length, OP.tramosDeFecha().length, "todos los semestres, y las que no traen fecha");
+      assert.ok(semestres.every((x) => /identificador_de_la_oferta/.test(x.g)) && semestres.some((x) => /fecha_de_registro IS NULL/.test(x.w)), "agrupadas, para que quepan");
+      assert.ok(!OP.frasesOfertasPropias(t).some((x) => /incompleta: SECOP II tiene/.test(x)) && !/al menos/.test(OP.frasesOfertasPropias(t)[0]));
+      const mal = await OP.consultarOfertasPropias([H], { fetchImpl: conTope(() => { throw new Error("tiempo agotado"); }), tiempoMs: 3000 });
+      assert.deepStrictEqual(mal.cortada, ["las ofertas con su NIT"], `si por semestres tampoco se puede, se declara → ${JSON.stringify(mal.cortada)}`);
+      const fm = OP.frasesOfertasPropias(mal);
+      assert.ok(/^SECOP II publica al menos /.test(fm[0]) && fm.some((x) => /La lista está incompleta: SECOP II tiene demasiados registros de las ofertas con su NIT/.test(x)), `y la pantalla lo dice → ${fm.join(" | ")}`);
+      // un tramo en su tope: tampoco está completa
+      const rebosa = await OP.consultarOfertasPropias([H], { fetchImpl: conTope((w, resp) => resp(/IS NULL/.test(w) ? Array.from({ length: OP.TOPE_AGRUPADO }, () => propias[0]) : [])), tiempoMs: 3000 });
+      assert.deepStrictEqual(rebosa.cortada, ["las ofertas con su NIT"]);
+      // más consorcios de los que se consultan: se dice (hermano del mismo corte)
+      const gruposMil = Array.from({ length: 1000 }, (_, i) => ({ codigo_grupo: String(700000000 + i), nombre_grupo: `CONSORCIO ${i}`, nit_participante: H }));
+      const muchosG = async (url, op) => { const w = new URL(url).searchParams.get("$where") || ""; if (/^nit_participante/.test(w)) return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(gruposMil), json: async () => gruposMil }; return falsa()(url, op); };
+      const cg = await OP.consultarOfertasPropias([H], { fetchImpl: muchosG, tiempoMs: 3000 });
+      assert.ok(cg.cortada && cg.cortada.includes("sus consorcios"), `un registro en el tope no se presenta como completo → ${JSON.stringify(cg.cortada)}`);
+      // la consulta cortada sin ninguna oferta leída no dice «no publica ninguna»
+      assert.ok(OP.frasesOfertasPropias({ ok: true, ofertas: [], tablero: [], cortada: ["las ofertas con su NIT"] })[0] === "Esta vez no se pudo saber si SECOP II publica ofertas suyas.", "«sin dato» no es «cero»");
+      assert.ok(OP.frasesOfertasPropias({ ok: true, ofertas: [], tablero: [], faltaron: ["las ofertas con su NIT"], aviso: "x" })[0] === "Esta vez no se pudo saber si SECOP II publica ofertas suyas.");
+      // lo cortado no se guarda 12 horas
+      const HOPc = require("../lib/handlers/perfil/ofertas_propias.js");
+      let n = 0;
+      const hCort = (req, res) => HOPc(req, res, { consultar: async () => { n++; return { ok: true, cortada: ["las ofertas con su NIT"], ofertas: r.ofertas, tablero: r.tablero }; } });
+      await invocar(hCort, "/api/perfil?op=ofertas-propias&perfil=proyectos", CAB_TOKEN); await invocar(hCort, "/api/perfil?op=ofertas-propias&perfil=proyectos", CAB_TOKEN);
+      assert.strictEqual(n, 2, "una lista cortada no se sirve 12 horas");
+    }
+    /* (28-dic-2026) EL DETALLE POR LOTES Y SOLO DE SUS PROCESOS: un lote que no llega deja sus procesos sin puesto, no a
+       todos; y las filas de una socia (que casan por un código compartido) no ocupan puestos entre los 40 */
+    {
+      const mias = Array.from({ length: 20 }, (_, i) => fila(`CO1.RPL.M${i}`, `CO1.BDOS.M${i}`, "Helder Gustavo Rodriguez", H, "705244309", 900000000, `2026-0${1 + (i % 8)}-1${i % 10}`));
+      // 60 ofertas MÁS RECIENTES de la socia, con el código de un consorcio compartido: no son suyas
+      const deLaSocia = Array.from({ length: 60 }, (_, i) => fila(`CO1.RPL.S${i}`, `CO1.BDOS.S${i}`, "GENESIS INGENIERIA Y CONSTRUCCION SAS", G, "731740114", 5, "2026-09-01"));
+      const lotesPedidos = [];
+      const porLotes = (fallaLote) => async (url) => {
+        const u = new URL(url), w = u.searchParams.get("$where") || "";
+        const resp = (j) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(j), json: async () => j });
+        if (/^nit_participante/.test(w)) return resp(grupos);
+        if (/^nit_del_proveedor/.test(w)) return resp(mias);
+        if (/^c_digo_proveedor/.test(w)) return resp(deLaSocia);
+        if (/^nombre_proveedor/.test(w)) return resp([]);
+        const ids = [...w.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+        if (/^id_del_portafolio/.test(w)) return resp(ids.map((p) => ({ id_del_portafolio: p, id_del_proceso: `Q.${p}`, adjudicado: "No", precio_base: "1000000000" })));
+        lotesPedidos.push(ids);
+        if (fallaLote && ids.includes("CO1.BDOS.M0")) throw new Error("tiempo agotado");
+        return resp(mias.filter((f) => ids.includes(f.id_del_proceso_de_compra)));
+      };
+      const t = await OP.consultarOfertasPropias([H], { fetchImpl: porLotes(false), tiempoMs: 3000 });
+      assert.deepStrictEqual([t.ofertas.length, t.ofertas.filter((o) => o.puesto_por_precio === 1).length, t.sin_detalle || 0, t.aviso], [20, 20, 0, null],
+        `las 20 suyas con puesto (MUTACIÓN: los procesos salidos de todas las filas, con los de la socia delante) → ${JSON.stringify([t.ofertas.filter((o) => o.puesto_por_precio != null).length, t.sin_detalle])}`);
+      assert.ok(lotesPedidos.length === 3 && lotesPedidos.every((l) => l.length <= OP.LOTE_DETALLE), `el detalle va por lotes → ${lotesPedidos.map((l) => l.length)}`);
+      const caido = lotesPedidos.find((l) => l.includes("CO1.BDOS.M0")).length;
+      const unoCae = await OP.consultarOfertasPropias([H], { fetchImpl: porLotes(true), tiempoMs: 3000 });
+      const conPuesto = unoCae.ofertas.filter((o) => o.puesto_por_precio != null).length;
+      assert.ok(caido > 0 && conPuesto === 20 - caido && unoCae.ofertas.every((o) => o.resultado === "sin_adjudicar") && new RegExp(`no se pudo traer el puesto de ${caido} de sus 20 procesos`).test(unoCae.aviso),
+        `cae un lote: solo sus procesos quedan sin puesto, el resultado sigue, y se dice cuántos → ${conPuesto} ${unoCae.aviso}`);
+      const conDetalle = OP.frasesOfertasPropias({ ok: true, ofertas: t.ofertas, tablero: t.tablero, sin_detalle: 97 });
+      assert.ok(conDetalle.some((x) => /de los 40 procesos más recientes: 97 ofertas más antiguas salen sin ellos/.test(x)), `y lo que no se consultó también → ${conDetalle.join(" | ")}`);
+    }
+    /* (28-dic-2026) EL PUESTO SIN LAS FUERA DE RANGO Y SIN LOTES, la misma regla del detalle de Mis procesos */
+    {
+      const base = [fila("CO1.RPL.30", "CO1.BDOS.30", "Helder Gustavo Rodriguez", H, "705244309", 900000000, "2026-03-01"), fila("CO1.RPL.31", "CO1.BDOS.31", "Helder Gustavo Rodriguez", H, "705244309", 1, "2026-03-02"),
+        fila("CO1.RPL.32", "CO1.BDOS.32", "Helder Gustavo Rodriguez", H, "705244309", 900000000, "2026-03-03")];
+      const rival = (p, v) => fila(`R.${p}.${v}`, p, "RIVAL SAS", "800111222", "1", v, "2026-03-01");
+      const dp = { "CO1.BDOS.30": [base[0], rival("CO1.BDOS.30", 1), rival("CO1.BDOS.30", 950000000)], "CO1.BDOS.31": [base[1], rival("CO1.BDOS.31", 950000000)], "CO1.BDOS.32": [base[2], rival("CO1.BDOS.32", 500000000)] };
+      const pr = [{ id_del_portafolio: "CO1.BDOS.30", id_del_proceso: "Q30", adjudicado: "No", precio_base: "1000000000", numero_de_lotes: "0" }, { id_del_portafolio: "CO1.BDOS.31", id_del_proceso: "Q31", adjudicado: "No", precio_base: "1000000000" },
+        { id_del_portafolio: "CO1.BDOS.32", id_del_proceso: "Q32", adjudicado: "No", precio_base: "2000000000", numero_de_lotes: "2" }];
+      const rr = OP.ofertasPropiasDe({ grupos, propias: base, delProceso: dp, procesos: pr, nits: [H] });
+      const de = (id) => rr.ofertas.find((o) => o.identificador === id);
+      assert.deepStrictEqual([de("CO1.RPL.30").puesto_por_precio, de("CO1.RPL.30").ofertas_en_el_proceso], [1, 2], "la de $1 del rival no le quita el primer puesto (MUTACIÓN: con todas)");
+      assert.deepStrictEqual([de("CO1.RPL.31").puesto_por_precio, de("CO1.RPL.31").sin_puesto], [null, "fuera_de_rango"], "la suya fuera de rango no tiene puesto, y dice por qué");
+      assert.deepStrictEqual([de("CO1.RPL.32").puesto_por_precio, de("CO1.RPL.32").sin_puesto], [null, "varios_lotes"], "con varios lotes no hay puesto: las ofertas no son comparables");
+      const { htmlMisOfertas: hm } = appEnVm(["htmlMisOfertas"]);
+      const ht = hm({ frases: [], ofertas: rr.ofertas });
+      assert.ok(/sin puesto: el proceso tiene varios lotes o fases/.test(ht) && /sin puesto: vale menos de la mitad del presupuesto o más que él/.test(ht) && /puesto 1 por precio de 2/.test(ht), `la pantalla explica el puesto que falta → ${ht.replace(/<[^>]+>/g, " ").slice(0, 400)}`);
+    }
+    /* (revisión adversaria, 28-dic-2026) lo que el fetch falso no veía */
+    {
+      const resp = (j) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(j), json: async () => j });
+      const una = fila("CO1.RPL.40", "CO1.BDOS.40", "Helder Gustavo Rodriguez", H, "705244309", 900000000, "2026-03-01");
+      let selRes = "";
+      const escena = ({ res, lote }) => async (url) => {
+        const u = new URL(url), w = u.searchParams.get("$where") || "";
+        if (/^nit_participante/.test(w)) return resp(grupos);
+        if (/^nit_del_proveedor/.test(w)) return resp([una]);
+        if (/^(c_digo|nombre)_proveedor/.test(w)) return resp([]);
+        if (/^id_del_portafolio/.test(w)) { selRes = u.searchParams.get("$select") || ""; return resp(res); }
+        return resp(lote);
+      };
+      const fase = { id_del_portafolio: "CO1.BDOS.40", id_del_proceso: "A", adjudicado: "No", precio_base: "1000000000", respuestas_al_procedimiento: "1" };
+      const bien = await OP.consultarOfertasPropias([H], { fetchImpl: escena({ res: [fase], lote: [una] }), tiempoMs: 3000 });
+      assert.deepStrictEqual([bien.ofertas[0].puesto_por_precio, bien.ofertas[0].ofertas_en_el_proceso], [1, 1]);
+      for (const col of ["id_del_proceso", "respuestas_al_procedimiento", "numero_de_lotes"]) assert.ok(selRes.split(",").includes(col), `sin «${col}» en la consulta, los lotes dejan de detectarse en silencio → ${selRes}`);
+      // en el tope, el pedazo no decide nada: ni puesto ni resultado
+      const resLlena = await OP.consultarOfertasPropias([H], { fetchImpl: escena({ res: Array.from({ length: 2000 }, () => fase), lote: [una] }), tiempoMs: 3000 });
+      assert.ok(/devuelve más registros/.test(resLlena.aviso || "") && resLlena.ofertas[0].puesto_por_precio == null && resLlena.ofertas[0].resultado === "sin_dato", `resultado cortado → ${resLlena.aviso}`);
+      const loteLleno = await OP.consultarOfertasPropias([H], { fetchImpl: escena({ res: [fase], lote: Array.from({ length: OP.TOPE_AGRUPADO }, () => una) }), tiempoMs: 3000 });
+      assert.ok(/no se pudo traer el puesto de ninguno/.test(loteLleno.aviso || "") && loteLleno.ofertas[0].puesto_por_precio == null, `detalle cortado → ${loteLleno.aviso}`);
+      // el plazo de TODA la consulta manda sobre el de cada pedido (la función tiene 60 s)
+      const lenta = async (url) => { await new Promise((ok) => setTimeout(ok, 1400)); return escena({ res: [fase], lote: [una] })(url); };
+      const corta = await OP.consultarOfertasPropias([H], { fetchImpl: lenta, tiempoMs: 8000, plazoTotalMs: 1 });
+      assert.ok(!corta.ok && /no respondió en 1 s/.test(corta.motivo || ""), `agotado el plazo total, el pedido no espera los 8 s → ${corta.motivo}`);
+      // el presupuesto del puesto es el de la fase que recibió las ofertas, no el de otra fila
+      const dosFases = OP.ofertasPropiasDe({ grupos, propias: [una], delProceso: { "CO1.BDOS.40": [una] }, procesos: [fase, { ...fase, id_del_proceso: "B", precio_base: "5000000000", respuestas_al_procedimiento: "0" }], nits: [H] });
+      assert.strictEqual(dosFases.ofertas[0].puesto_por_precio, 1, "con los $5.000 millones de la otra fase, los $900 millones quedaban bajo la mitad");
+      // en pantalla: «la única», nunca «puesto 1 de 1»; y sin buscar el informe no se afirma que no se ha leído
+      const { htmlMisOfertas: hm2 } = appEnVm(["htmlMisOfertas"]);
+      const ofU = (o) => ({ identificador: "U", entidad: "E", referencia: "R", via: { tipo: "nit" }, valor_cop: 900, resultado: "otro", puesto_por_precio: 1, ofertas_en_el_proceso: 1, ...o });
+      assert.ok(/la única que se compara por precio/.test(hm2({ frases: [], ofertas: [ofU({ ofertas_con_valor: 3 })] })) && /la única oferta con valor publicado/.test(hm2({ frases: [], ofertas: [ofU({ ofertas_con_valor: 1 })] })) && !/puesto 1 por precio de 1/.test(hm2({ frases: [], ofertas: [ofU({})] })));
+      assert.ok(!/no se ha leído/.test(hm2({ frases: [], ofertas: [ofU({})] })) && /no se ha leído/.test(hm2({ frases: [], ofertas: [ofU({ causa: null })] })), "«no se ha leído» solo si se buscó (causa null)");
+    }
+    /* (revisión adversaria, 28-dic-2026) LA CAUSA DE LA OFERTA 61: se busca por proceso, las perdidas primero */
+    {
+      const AL = require("../lib/almacen.js"), Ev = require("../lib/evaluacion.js"), HOPx = require("../lib/handlers/perfil/ofertas_propias.js");
+      const rc = require("../lib/redis.js").crearRedis({});
+      const P = (i) => `CO1.BDOS.6100${String(i).padStart(4, "0")}`;
+      const ofs = Array.from({ length: 70 }, (_, i) => ({ identificador: `C${i}`, id_portafolio: P(i), proponente: "YO SAS", via: { tipo: "nit" }, resultado: i >= 60 ? "otro" : "sin_dato" }));
+      await AL.escribirJSONComprimido(rc, Ev.claveCaptura(P(60)), { captura: { documento_util: true, completa: true, ofertas: [{ oferente: "YO SAS", estado: "rechazada", motivo: "experiencia" }] } });
+      const cc = await HOPx.conCausas(rc, { ok: true, ofertas: ofs });
+      assert.ok(cc.ofertas[60].causa && cc.ofertas[60].causa.tipo === "rechazada", `la de la oferta 61 (MUTACIÓN: las primeras 60 de la lista) → ${JSON.stringify(cc.ofertas[60].causa)}`);
+      assert.strictEqual(cc.ofertas[61].causa, null, "buscada y sin informe: null");
+      assert.ok(cc.ofertas.filter((o) => "causa" in o).length === HOPx.MAX_CAUSAS && !("causa" in cc.ofertas[59]), "y no más de MAX_CAUSAS lecturas: la que no se buscó queda sin el campo");
+      await rc.del(Ev.claveCaptura(P(60)));
+    }
     // el manejador: credencial siempre, perfil obligatorio, y el resultado que salió bien se guarda; el que falló, no
     const HOP = require("../lib/handlers/perfil/ofertas_propias.js");
     let llamadas = 0;
@@ -12449,6 +12668,10 @@ async function main() {
     assert.ok(h1.status === 200 && h1.cuerpo.desde_cache === false && h2.cuerpo.desde_cache === true && llamadas === 1 && h2.cuerpo.ofertas.length === 3 && h2.cuerpo.frases.length >= 2, `la segunda vez sale de lo guardado → ${llamadas} ${h2.cuerpo.desde_cache}`);
     await invocar(h, "/api/perfil?op=ofertas-propias&perfil=helder&refrescar=1", CAB_TOKEN);
     assert.strictEqual(llamadas, 2, "«refrescar» consulta otra vez");
+    // lo guardado por la versión anterior (puesto contando las fuera de rango) no se sirve
+    await require("../lib/redis.js").crearRedis({}).set("cache:ofertas_propias:v3:viejo", JSON.stringify({ ok: true, ofertas: r.ofertas, tablero: r.tablero }), { ex: 60 });
+    await invocar(h, "/api/perfil?op=ofertas-propias&perfil=viejo", CAB_TOKEN);
+    assert.strictEqual(llamadas, 3, "una respuesta guardada con la regla anterior no se sirve");
     const hFalla = (req, res) => HOP(req, res, { consultar: async () => { llamadas++; return { ok: false, motivo: "caído", ofertas: [], tablero: [] }; } });
     const antes = llamadas;
     await invocar(hFalla, "/api/perfil?op=ofertas-propias&perfil=pics", CAB_TOKEN); await invocar(hFalla, "/api/perfil?op=ofertas-propias&perfil=pics", CAB_TOKEN);
@@ -60925,6 +61148,60 @@ async function main() {
       assert.strictEqual(mez.distintas, 6, "…pero las ofertas se enseñan");
     }
 
+    /* ── 1 bis · FUERA DE RANGO (28-dic-2026): una oferta de $1 no es «la más baja». Medido en datos.gov.co: en 246 de
+       3.273 procesos de obra sin lotes la más baja quedaba bajo la mitad del presupuesto (Funza CO1.BDOS.11100694: $1) ── */
+    {
+      const { fueraDeRango, explicarResultado } = require("../lib/ofertas.js");
+      assert.deepStrictEqual([fueraDeRango(1, 1e9), fueraDeRango(499999999, 1e9), fueraDeRango(5e8, 1e9), fueraDeRango(1e9 + 0.71, 1e9), fueraDeRango(1e9 + 1, 1e9), fueraDeRango(null, 1e9), fueraDeRango(1, null), fueraDeRango(1, 0)],
+        ["bajo_mitad", "bajo_mitad", null, null, "sobre_presupuesto", null, null, null], "bajo la mitad o desde el presupuesto más un peso; sin valor o sin presupuesto no se juzga");
+      const funza = [fo("B", "RELLENO SAS", "1"), fo("P", "PARCIAL SAS", "722645401.71"), fo("X", "BARATA SAS", "7000000000"), fo("G", "GANA SAS", "7213102706"),
+        fo("Y", "MEDIA SAS", "7300000000"), fo("A", "ALTA SAS", "7900000000")];
+      const g = agruparOfertas(funza, { presupuestoCop: 7720625762, ganadores: [{ nombre: "GANA SAS", valor: 7213102706 }], suOferta: { valor_cop: 7213102706 } });
+      assert.deepStrictEqual([g.mas_baja_cop, g.mediana_cop, g.mas_alta_cop, g.comparables, g.con_valor, g.distintas], [7000000000, 7213102706, 7300000000, 3, 6, 6],
+        `«la más baja» y «la del medio» solo con las que se comparan (MUTACIÓN: con todas) → ${JSON.stringify([g.mas_baja_cop, g.mediana_cop, g.comparables])}`);
+      assert.deepStrictEqual(g.fuera_de_rango, { bajo_mitad: 2, sobre_presupuesto: 1 });
+      assert.deepStrictEqual(g.ofertas.map((o) => [o.identificador, o.puesto, o.fuera_de_rango || null]), [["B", null, "bajo_mitad"], ["P", null, "bajo_mitad"], ["X", 1, null], ["G", 2, null], ["Y", 3, null], ["A", null, "sobre_presupuesto"]],
+        "siguen en la lista, marcadas y sin puesto; el puesto se cuenta entre las comparables");
+      assert.deepStrictEqual([g.su_oferta.puesto, g.su_oferta.de], [2, 3], "la suya, entre las que se comparan");
+      const hs = Xo.htmlOfertasTodos({ ...g, ok: true, ganadores: [], mezcla_lotes: false }).replace(/<[^>]+>/g, "");
+      assert.ok(/quedó de número 2 de la más baja a la más alta, entre 3 que se comparan\./.test(hs), `con ofertas apartadas, el puesto dice entre cuáles → ${hs.slice(0, 500)}`);
+      const ex2 = explicarResultado(agruparOfertas([...funza, fo("Y2", "YO SAS", "7250000000", { nit_del_proveedor: "9396710" })], { presupuestoCop: 7720625762, ganadores: [{ nombre: "GANA SAS", valor: 7213102706 }], nitsPropios: ["9396710-3"] }));
+      assert.ok(ex2.lineas.some((l) => /quedó de número 3 entre 4 que se comparan por precio/.test(l.texto)), `y la explicación igual → ${JSON.stringify(ex2.lineas)}`);
+      const h = Xo.htmlOfertasTodos({ ...g, ok: true, ganadores: [], mezcla_lotes: false, presupuesto_cop: 7720625762 });
+      assert.ok(/La más baja: <strong>\$7\.000\.000\.000<\/strong>/.test(h) && /3 ofertas quedan fuera de la comparación: 2 valen menos de la mitad del presupuesto y 1 más que él/.test(h) && (h.match(/\(no se compara\)/g) || []).length === 3,
+        `la pantalla dice la más baja que se compara, cuántas quedan fuera y por qué, y las marca → ${h.replace(/<[^>]+>/g, " ").slice(0, 400)}`);
+      // la adjudicada al mismo peso es un hecho: se contrató por eso; con otro valor adjudicado, no se rescata
+      const par = [fo("G", "GANA SAS", "300000000"), fo("X", "OTRA SAS", "900000000")];
+      assert.strictEqual(agruparOfertas(par, { presupuestoCop: 1e9, ganadores: [{ nombre: "GANA SAS", valor: 300000000 }] }).mas_baja_cop, 300000000, "adjudicada por ese mismo valor: se compara");
+      assert.strictEqual(agruparOfertas(par, { presupuestoCop: 1e9, ganadores: [{ nombre: "GANA SAS", valor: 1000000000 }] }).mas_baja_cop, 900000000, "con otro valor adjudicado (monto agotable) sigue fuera");
+      // ninguna en rango: no hay «más baja», y se dice por qué
+      const nin = agruparOfertas([fo("A", "UNA SAS", "1"), fo("B", "DOS SAS", "2")], { presupuestoCop: 1e9, suOferta: { valor_cop: 2 } });
+      assert.deepStrictEqual([nin.mas_baja_cop, nin.mediana_cop, nin.comparables, nin.su_oferta.puesto, nin.su_oferta.fuera_de_rango], [null, null, 0, null, "bajo_mitad"]);
+      const hn = Xo.htmlOfertasTodos({ ...nin, ok: true, ganadores: [], mezcla_lotes: false });
+      assert.ok(/Ninguna está entre la mitad del presupuesto y el presupuesto/.test(hn) && !/La más baja/.test(hn) && /está publicada, pero queda por menos de la mitad del presupuesto/.test(hn) && !/no coincide al peso/.test(hn),
+        `ninguna comparable: ni «la más baja» ni «no coincide» → ${hn.replace(/<[^>]+>/g, " ").slice(0, 400)}`);
+      // sin presupuesto o con lotes no se aparta ninguna
+      assert.deepStrictEqual([agruparOfertas(funza).comparables, agruparOfertas(funza, { presupuestoCop: 7720625762, mezcla: true }).comparables], [6, 6], "sin base comparable no se juzga ninguna");
+      const mia = explicarResultado(agruparOfertas([fo("A", "YO SAS", "1", { nit_del_proveedor: "9396710" }), fo("B", "GANA SAS", "900000000")], { presupuestoCop: 1e9, ganadores: [{ nombre: "GANA SAS", valor: 900000000 }], nitsPropios: ["9396710-3"] }));
+      assert.ok(mia.lineas.some((l) => /queda por menos de la mitad del presupuesto: no entra en «la más baja» ni en el puesto\./.test(l.texto)) && !mia.lineas.some((l) => /quedó de número/.test(l.texto)), `la explicación no le da puesto → ${JSON.stringify(mia.lineas)}`);
+      /* (revisión adversaria, 28-dic-2026) el rango se decide con el valor SIN redondear: el presupuesto se publica sin
+         decimales y 71 centavos más no es «por encima»; 30 centavos menos de la mitad sí es «bajo la mitad» */
+      const ctv = agruparOfertas([fo("A", "UNA SAS", "25374652092.71"), fo("B", "DOS SAS", "24000000000"), fo("C", "TRES SAS", "12687326045.7")], { presupuestoCop: 25374652092 });
+      assert.deepStrictEqual(ctv.ofertas.map((o) => [o.identificador, o.puesto, o.fuera_de_rango || null]), [["C", null, "bajo_mitad"], ["B", 1, null], ["A", 2, null]], `con redondeo decidiendo, A quedaba por encima y C dentro → ${JSON.stringify(ctv.ofertas.map((o) => [o.identificador, o.fuera_de_rango]))}`);
+      // la adjudicada se rescata comparando el valor sin redondear, con la tolerancia de un peso
+      assert.strictEqual(agruparOfertas([fo("G", "GANA SAS", "300000001.4"), fo("X", "OTRA SAS", "900000000")], { presupuestoCop: 1e9, ganadores: [{ nombre: "GANA SAS", valor: 300000000 }] }).mas_baja_cop, 900000000, "a 1,4 pesos no es el mismo valor");
+      // la oferta anotada que coincide con una apartada SÍ está publicada
+      const anot = agruparOfertas(funza, { presupuestoCop: 7720625762, suOferta: { valor_cop: 1 } });
+      assert.deepStrictEqual([anot.su_oferta.esta_publicada, anot.su_oferta.puesto, anot.su_oferta.fuera_de_rango], [true, null, "bajo_mitad"]);
+      // con una sola que se compara no se dice «número 1 entre 1»
+      const sola = agruparOfertas([fo("A", "YO SAS", "900000000", { nit_del_proveedor: "9396710" }), fo("B", "RELLENO SAS", "1"), fo("C", "ALTA SAS", "2000000000")], { presupuestoCop: 1e9, nitsPropios: ["9396710-3"] });
+      const hSola = Xo.htmlOfertasTodos({ ...sola, ok: true, ganadores: [], mezcla_lotes: false }).replace(/<[^>]+>/g, "");
+      assert.ok(/es la única que se compara por precio\./.test(hSola) && !/entre 1\b/.test(hSola), `Mis procesos → ${hSola.slice(0, 300)}`);
+      assert.ok(explicarResultado(sola).lineas[0].texto === "Su oferta, $900.000.000, es la única que se compara por precio.", JSON.stringify(explicarResultado(sola).lineas[0]));
+      const soloUna = agruparOfertas([fo("A", "YO SAS", "900000000", { nit_del_proveedor: "9396710" })], { presupuestoCop: 1e9, nitsPropios: ["9396710-3"] });
+      assert.ok(/es la única publicada con su valor\./.test(Xo.htmlOfertasTodos({ ...soloUna, ok: true, ganadores: [], mezcla_lotes: false }).replace(/<[^>]+>/g, "")) && /es la única publicada con su valor\./.test(explicarResultado(soloUna).lineas[0].texto), "y sola de verdad, tampoco «entre 1»");
+    }
+
     /* ── 2 · LA CONSULTA (fetch simulado: se ven las URL que salen) ──────────── */
     {
       const fetchGlobal = globalThis.fetch;
@@ -61055,7 +61332,7 @@ async function main() {
         assert.deepStrictEqual(o.su_oferta, { valor_cop: 450000000, puesto: 1, de: 2, por_debajo_del_presupuesto_pct: 10, esta_publicada: true }, "«450 millones» anotado por el usuario");
         /* LA CACHÉ ES DEL PERFIL (revisión adversaria): se mira en Redis, porque la
            lectura exige la ficha de proponentes, que este proceso de prueba no tiene */
-        const claveA = `seguimiento:detalle:v2:ofertas_r11:${idR}`, claveB = `seguimiento:detalle:v2:ofertas_r11b:${idR}`;
+        const claveA = `seguimiento:detalle:v3:ofertas_r11:${idR}`, claveB = `seguimiento:detalle:v3:ofertas_r11b:${idR}`;
         const guardadaO = await leerJSONO(crearRedisO({}), claveA);
         assert.ok(guardadaO && guardadaO.ofertas && guardadaO.ofertas.ok === true && guardadaO.ofertas.su_oferta.valor_cop === 450000000, `la buena queda guardada, en la clave del perfil: ${JSON.stringify(guardadaO && guardadaO.ofertas).slice(0, 160)}`);
         // otro perfil con el mismo proceso y sin oferta anotada no ve la del primero
