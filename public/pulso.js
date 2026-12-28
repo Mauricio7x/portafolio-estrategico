@@ -506,10 +506,12 @@
        · Cada rótulo baja de fila hasta que cabe, con su guía hasta la marca:
          dos rótulos pisados son peor que ninguno, y el caso interesante es
          justo el de dos marcas juntas.
+       · Con `leyenda`, bajo cada marca va su número y los rótulos, en lista, debajo (28-dic-2026): con cinco marcas en un
+         teléfono la guía de una caía sobre el rótulo de otra, y «con una o dos ofertas» se leía bajo la raya de tres o más.
        · Color por TOKEN del tema (`--accent`, `--viz-grid`, `--text-*`), nunca
          hex literal: el SVG en línea hereda las custom properties y sirve igual
          en claro y en oscuro. El texto nunca lleva el color de la serie. */
-  function escalaPosicion({ marcas = [], marcador = null, rango = null, aria = "", ancho = 620 } = {}) {
+  function escalaPosicion({ marcas = [], marcador = null, rango = null, aria = "", ancho = 620, leyenda = false } = {}) {
     const fin = (v) => {
       if (v === null || v === undefined || v === "") return null;
       const n = Number(v);
@@ -546,7 +548,9 @@
     const Y_PISTA = 30, ALTO = 14, Y_BASE = Y_PISTA + ALTO;
     const Y_ETQ = 62, PASO = 14, CAR = 5.6;   // 5,6 px por carácter a 11 px
 
-    const etiquetas = ms.map((m) => ({ x: x(m.valor), texto: m.rotulo, deRango: false }));
+    const porValor = leyenda ? ms.slice().sort((a, b) => a.valor - b.valor) : null;
+    const etiquetas = porValor ? porValor.map((m, i) => ({ x: x(m.valor), texto: String(i + 1), deRango: false }))
+      : ms.map((m) => ({ x: x(m.valor), texto: m.rotulo, deRango: false }));
     /* el rótulo de la franja cuelga de la ESQUINA de la franja hacia la que crece
        (no de su centro): así su guía sale del borde de la franja y no de un punto
        en medio, que se leería como una quinta marca */
@@ -569,7 +573,8 @@
       finFila[f] = e.izq + e.ancho;
       e.fila = f;
     }
-    const H = Y_ETQ + Math.max(0, finFila.length - 1) * PASO + 6;
+    const Y_LEY = Y_ETQ + Math.max(0, finFila.length - 1) * PASO + 20;   // la primera línea de la lista
+    const H = porValor ? Y_LEY + (porValor.length - 1) * 16 + 6 : Y_ETQ + Math.max(0, finFila.length - 1) * PASO + 6;
 
     const pista = `<rect x="${mL}" y="${Y_PISTA}" width="${util}" height="${ALTO}" rx="${VIZ.radio}" style="fill: var(--viz-grid)"></rect>`;
     const franja = rg
@@ -581,6 +586,7 @@
        quinta marca puntual, que es justo lo que no es */
     const guias = etiquetas.map((e) => `<line data-escala="${e.deRango ? "guia-rango" : "guia"}" x1="${e.x.toFixed(1)}" y1="${Y_BASE + 4}" x2="${e.x.toFixed(1)}" y2="${(Y_ETQ + e.fila * PASO - 8).toFixed(1)}" style="stroke: var(${e.deRango ? "--accent" : "--text-secondary"}); stroke-width:1; opacity:${e.deRango ? ".55" : ".35"}"></line>`).join("");
     const rotulos = etiquetas.map((e) => `<text x="${e.izq.toFixed(1)}" y="${(Y_ETQ + e.fila * PASO).toFixed(1)}" font-size="11" style="fill: var(--text-secondary)">${esc(e.texto)}</text>`).join("");
+    const lista = porValor ? porValor.map((m, i) => `<text data-escala="leyenda" x="${mL}" y="${Y_LEY + i * 16}" font-size="12" style="fill: var(--text-secondary)">${i + 1} · ${esc(m.rotulo)}</text>`).join("") : "";
     let suyo = "";
     if (mk) {
       const xm = x(mk.valor), medio = (mk.rotulo.length * CAR) / 2;
@@ -592,7 +598,7 @@
     const nombre = String(aria || "").trim() || ms.map((m) => m.rotulo).join(", ");
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(nombre)}"`
       + ` style="display:block;width:100%;max-width:${W}px;height:auto;font-family:inherit">`
-      + `${pista}${franja}${marcasSvg}${suyo}${guias}${rotulos}</svg>`;
+      + `${pista}${franja}${marcasSvg}${suyo}${guias}${rotulos}${lista}</svg>`;
   }
 
   function svgBarras(cubetas, { ancho = 320, alto = 150, filtroDe = () => null } = {}) {

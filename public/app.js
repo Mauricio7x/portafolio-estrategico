@@ -1439,9 +1439,14 @@
        plata que deja el contrato es otra —la de la franja de arriba, que ya
        descontó la contribución y las deducciones— y llamarlas igual es la
        confusión que el encargo del dueño vino a corregir. */
-    return `<p class="mt-3 rounded-lg px-3 py-2 text-xs ring-1 ring-inset ${signo}">Puede mover el precio <strong>${fmtCOP.format(m.valor)}</strong> entre su precio mínimo (${fmtCOP.format(m.piso)}) y el precio al que se suele adjudicar en ${esc(m.donde || "esta zona")} (${fmtCOP.format(m.techo)}). No es lo que deja el contrato: eso es la cifra de arriba.${m.valor < 0 ? (referenciaQueCabe
+    /* en licitación de obra ese precio es el CENTRO de las ofertas cuando llegan tres o más, contado en todo el país
+       (28-dic-2026): `donde`, que es el lugar donde se midió la baja de la entidad, no lo explica. Y de esa cifra ninguna
+       pantalla dice «se suele adjudicar»: con 3 a 9 ofertas no se cumple (revisión adversaria del mismo día) */
+    const tresOMas = m.con_tres_o_mas === true;
+    const deQue = tresOMas ? "el centro de las ofertas cuando llegan tres o más" : `el precio al que se suele adjudicar en ${esc(m.donde || "esta zona")}`;
+    return `<p class="mt-3 rounded-lg px-3 py-2 text-xs ring-1 ring-inset ${signo}">Puede mover el precio <strong>${fmtCOP.format(m.valor)}</strong> entre su precio mínimo (${fmtCOP.format(m.piso)}) y ${deQue} (${fmtCOP.format(m.techo)}). No es lo que deja el contrato: eso es la cifra de arriba.${m.valor < 0 ? (referenciaQueCabe
       // en licitación y menor cuantía ese precio es una referencia, no un requisito para ganar (28-oct-2026): no se dice «aquí no da»
-      ? " El precio al que se suele adjudicar está POR DEBAJO de su mínimo; es una referencia, no un requisito para ganar."
+      ? ` El ${tresOMas ? "centro de las ofertas cuando llegan tres o más" : "precio al que se suele adjudicar"} está POR DEBAJO de su mínimo; es una referencia, no un requisito para ganar.`
       : " El precio de mercado está POR DEBAJO de su mínimo: aquí no da.") : ""}</p>`;
   }
 
@@ -2722,17 +2727,22 @@
       const frase = fraseDeLaBaja(l);
       const nota = g.baja_procesos != null ? esc(`${fmt.format(g.baja_procesos)} contratos`) : "";
       const pulse = "Para saber cuánto le deja, calcule su costo en Precios: pulse la cifra.";
+      /* EN LICITACIÓN DE OBRA EL PRECIO DEPENDE DE CUÁNTAS OFERTAS LLEGUEN (28-dic-2026, `dos_precios`): son dos precios
+         contados en todo el país y ninguno sale de la baja de esta entidad, que sigue siendo la cifra de la celda porque
+         es un hecho suyo. Se dicen los dos; «con esa baja, este proceso se adjudicaría en X» ya no es cierto. */
+      const dos = g.dos_precios || null;
+      const losDos = dos ? `En licitación depende de cuántas ofertas lleguen: con tres o más, el centro de las ofertas suele quedar cerca de ${pesos(dos.muchas.total)}; con una o dos, se suele adjudicar cerca de ${pesos(dos.pocas.total)}.` : "";
       const boton = (texto, aria) => `<button type="button" class="btn-apu cifra-pulsable" data-apu-q="${esc(qApu(l))}"
         aria-label="${esc(aria)}">${esc(texto)}</button>`;
       if (pct != null && pct > 0) {
         const pe = g.precio_esperado == null || g.precio_esperado === "" ? null : Number(g.precio_esperado);
-        const precio = pe != null && Number.isFinite(pe) ? ` Con esa baja, este proceso se adjudicaría en ${pesos(pe)}.` : "";
+        const precio = dos ? ` ${losDos}` : pe != null && Number.isFinite(pe) ? ` Con esa baja, este proceso se adjudicaría en ${pesos(pe)}.` : "";
         return celda(boton(`${fmtNum.format(pct)} %`, `Ver cuánto bajaron los que ganaron en ${donde} y calcular su costo en Precios`),
           `bajaron los que ganaron en ${donde}`, nota, frase ? `${frase}${precio} ${pulse}` : "");
       }
       if (pct != null) {
         return celda(boton("Sin bajar", `Los que ganaron en ${donde} no bajaron el precio: calcule su costo en Precios`),
-          `ganaron sin bajar el precio en ${donde}`, nota, frase ? `${frase} ${pulse}` : "");
+          `ganaron sin bajar el precio en ${donde}`, nota, frase ? `${frase}${dos ? ` ${losDos}` : ""} ${pulse}` : "");
       }
       /* Sin baja medida la referencia es el presupuesto oficial, dicho como lo
          que es; con origen «mercado» y sin el campo (respuesta anterior) no se
@@ -2741,6 +2751,7 @@
         "Para saber cuánta plata deja este contrato hace falta su costo, y todavía no lo ha calculado.",
         g.origen_precio !== "mercado" && g.precio_esperado != null
           ? `Sin historial suficiente de esta entidad para saber a qué precio suele adjudicar: la referencia es el presupuesto oficial (${pesos(g.precio_esperado)}).` : null,
+        losDos || null,
         "Sin el costo, la cuenta se cerraría con su propia estructura de precio y el resultado sería la cuantía multiplicada por una constante: el mismo porcentaje en todas las licitaciones. No es un dato de este proceso, así que no se enseña.",
         "Pulse para calcular el costo de este proceso en Precios.",
       ].filter(Boolean).join("\n");
@@ -2778,13 +2789,20 @@
        adjudicar», que lo presentaba como un segundo dato (23-sep-2026). */
     const pctApu = bajaAplicada(g);
     const fraseApu = fraseDeLaBaja(l);
+    const dosApu = g.dos_precios || null;
     const lineas = [
       g.frase,
-      pctApu != null && pctApu <= 0
+      /* en licitación (28-dic-2026) la cuenta va con el centro de las ofertas de tres o más y la baja de la entidad no lo explica:
+         ni «al que se suele adjudicar en <dónde> (N contratos)» ni «el presupuesto oficial» cuando aquí no se baja */
+      dosApu
+        ? `Precio de esta cuenta: ${pesos(dosApu.muchas.total)}, ${dosApu.muchas.que_es}.`
+        : pctApu != null && pctApu <= 0
         ? `Precio de referencia: el presupuesto oficial.${fraseApu ? ` ${fraseApu}` : ""}`
         : `Precio de referencia: ${pesos(g.precio_esperado)}${g.origen_precio === "mercado"
           ? ` — al que se suele adjudicar en ${dondeSeAdjudica(g)}${g.baja_procesos != null ? ` (${fmt.format(g.baja_procesos)} contratos${pctApu != null ? `, ${nf2.format(pctApu)} % por debajo del presupuesto` : ""})` : ""}.`
           : " — el presupuesto oficial: no hay historial suficiente de esta entidad para saber cuánto se suele bajar."}`,
+      // qué quedaría con una o dos ofertas: la redacta el servidor, y la calla si su mínimo no cabe en el presupuesto
+      dosApu && dosApu.frase ? dosApu.frase : null,
       `Obra, administración e imprevistos: ${pesos(g.costo_sin_ganancia)} (con el costo que usted calculó en Precios).`,
       /* «Si no gasta la reserva para imprevistos» ya lo dice la frase del servidor (primera línea,
          con `sin_gastar_imprevisto`); esta línea rotulaba así a `g.mejor`, que suma además el alivio
@@ -3009,10 +3027,13 @@
     // la clase viaja con el %: la tarjeta no dice «el que fija el pliego» de un % de las Mipyme o del mayor de varios (revisión adversaria)
     return Number.isFinite(pct) && pct > 0 && pct <= 100 ? { seriedad_pct: pct, seriedad_clase: CLASES_SERIEDAD.includes(s.clase) ? s.clase : "pliego" } : {};
   }
-  // «Cargue el pliego en Precios» desde el expediente: la foto del guardado más el techo y la garantía de su guía
+  /* «Cargue el pliego en Precios» desde el expediente: la foto del guardado más el techo y la garantía de su guía. Y, desde
+     el 28-dic-2026, que el trabajo es OBRA, como ya lo manda la tarjeta: los dos precios de licitación salen solo en obra.
+     Va solo «obra»: con otro tipo Precios dejaría de cobrar la contribución del 5 %, una cifra que no es de este cambio */
   function qApuDelExpediente(pr, id, g) {
     return qApu({ nombre_del_procedimiento: pr.nombre, entidad: pr.entidad, nit_entidad: pr.nit_entidad, departamento_entidad: pr.departamento,
-      cuantia_cop: pr.presupuesto_cop, id_del_proceso: id, modalidad_de_contratacion: pr.modalidad, ...techoDesdeGuia(g), ...seriedadDesdeGuia(g) });
+      cuantia_cop: pr.presupuesto_cop, id_del_proceso: id, modalidad_de_contratacion: pr.modalidad,
+      filtro: g && g.obra && g.obra.tipo_trabajo === "obra" ? { tipo: "obra" } : null, ...techoDesdeGuia(g), ...seriedadDesdeGuia(g) });
   }
   /* EL TECHO DEL PLIEGO TAMBIÉN DESDE LA TARJETA (17-oct-2026, visto bueno del dueño). «Calcular mi precio» en Licitaciones
      arrancaba siempre con la cifra de SECOP II; si el proceso está GUARDADO, su guía (la consulta del expediente, que solo
@@ -3957,7 +3978,9 @@
     const barra = (n) => Math.round((Math.abs(n) / tope) * 100);
     return [
       filaCascada("Le pagan por la obra", d.precio,
-        g.origen_precio === "mercado"
+        g.dos_precios
+          ? `${g.dos_precios.muchas.que_es.charAt(0).toUpperCase()}${g.dos_precios.muchas.que_es.slice(1)}. Con una o dos se suele adjudicar casi por el presupuesto: la cuenta va con el más prudente de los dos.`
+          : g.origen_precio === "mercado"
           ? `El precio al que se suele adjudicar en ${(g && g.baja_donde) || "esta zona"} (el presupuesto, menos lo que descontó quien ganó).`
           : "El presupuesto oficial publicado. No hay historial suficiente de esta entidad para saber cuánto se suele bajar.",
         100, GRIS_CUENTA),
@@ -4018,7 +4041,11 @@
     if (!st) return;
     const g = st.g, a = st.ajustes;
     const tauPct = g.tau_pct != null ? Number(g.tau_pct) : 0;
-    const contribPct = g.contribucion_pct != null ? Number(g.contribucion_pct) : 0;
+    const contribPuesta = g.contribucion_pct != null ? Number(g.contribucion_pct) : 0;
+    /* la que se descontaría con la casilla SIN marcar: si la lista se pidió con ella marcada, `contribucion_pct` llega en 0, y al
+       quitarla la cuenta no volvía a descontar nada (28-dic-2026: «le quedan $44.200.000» que al aplicarlo era una pérdida posible) */
+    const contribPct = g.contribucion_posible_pct != null ? Number(g.contribucion_posible_pct) : contribPuesta;
+    const otrosPct = Math.max(0, tauPct - contribPuesta);
     /* MISMA función que el servidor. `costo_directo` y `precio` vienen ya
        resueltos en la tarjeta: aquí solo se mueve la estructura de precio. */
     /* SIN APU EL COSTO DIRECTO SE REHACE, no se congela: en esa vía el costo se
@@ -4035,7 +4062,7 @@
     const precioSuyoG = window.Ganancia.precioSuyoDentroDe(g.precio_esperado, a.administracion_pct, a.imprevistos_pct, a.utilidad_pct, modoG, varianteG);
     const cdVigente = g.base === "apu" ? g.costo_directo : window.Ganancia.costoDirectoImplicito(
       precioSuyoG, a.administracion_pct, a.imprevistos_pct, a.utilidad_pct, modoG);
-    const d = window.Ganancia.desglose({
+    const entrada = {
       precio: g.precio_esperado,
       variante_iva: varianteG,
       costo_directo: cdVigente,
@@ -4053,12 +4080,11 @@
          que es la regla de todo el repositorio. Aquí las dos vienen siempre
          (`g.valor != null` lo garantiza), pero un `|| 0` escrito «por si
          acaso» es exactamente cómo se coló «en 0 procesos» en producción. */
-      descuentos_pct: a.contribucion_en_administracion
-        ? Math.max(0, tauPct - contribPct)
-        : tauPct,
+      descuentos_pct: a.contribucion_en_administracion ? otrosPct : contribPct === contribPuesta ? tauPct : otrosPct + contribPct,
       contribucion_pct: a.contribucion_en_administracion ? 0 : contribPct,
       contribucion_declarada: a.declarada,
-    });
+    };
+    const d = window.Ganancia.desglose(entrada);
     if (!d) return;
 
     /* Lo que está EN JUEGO en la casilla, que no es lo mismo que lo que se está
@@ -4069,17 +4095,54 @@
        siempre por el otro lado. */
     const contribEnJuego = d.contribucion > 0 ? d.contribucion : Math.round(d.precio * contribPct / 100);
 
+    /* CON UNA O DOS OFERTAS, EN VIVO (28-dic-2026). Lo que trajo el servidor es de cuando se abrió la tarjeta: al mover un
+       control dejaría de ser cierto. Se rehace TODO con sus mismas funciones y los controles de ahora, también si su precio
+       mínimo cabe en el presupuesto: si no cabe, esa oferta se rechaza y no se dice qué le quedaría (la revisión de
+       pantallas vio «ahí le quedarían $16.685.767» con un mínimo que pasaba el presupuesto). Solo con el costo MEDIDO: sin
+       él se cierra con el precio de tres o más, y la diferencia saldría como ganancia de un costo que nadie calculó. */
+    const dos = g.dos_precios || null, conCosto = dos != null && g.base === "apu";
+    const minimo = conCosto ? window.Ganancia.precioMinimo(entrada) : null;
+    const maximo = conCosto ? window.Ganancia.precioSuyoDentroDe(dos.presupuesto, a.administracion_pct, a.imprevistos_pct, a.utilidad_pct, modoG, varianteG) : null;
+    const cabe = minimo != null && maximo != null && minimo <= maximo;
+    const conPocas = conCosto ? window.Ganancia.desglose({ ...entrada, precio: dos.pocas.total }) : null, dPocas = cabe ? conPocas : null;
+    /* …y si no cabe, se dice qué pasa con una o dos sin afirmar de más (revisión adversaria): su mínimo lleva dentro la ganancia
+       que declaró, así que puede no caber y aun así no perder; y si no se sabe si la entidad cuenta el IVA de la utilidad,
+       tampoco se sabe si se rechaza (la misma duda que Precios manda a mirar en el Formulario 1) */
+    const pasa = !conPocas || cabe ? "" : minimo > dos.presupuesto ? "pasa el presupuesto oficial, y una oferta así se rechaza"
+      : varianteG === "con_iva" ? "con el IVA de la utilidad pasa el presupuesto oficial, y una oferta así se rechaza"
+      : "solo cabe en el presupuesto si la entidad no cuenta el IVA de la utilidad: mírelo en el Formulario 1 del pliego";
+    const noCabeTxt = !pasa ? "" : conPocas.veredicto === "pierde"
+      ? `Con una o dos tampoco alcanza: su precio mínimo para no perder plata, ${gPesos(minimo)}, ${pasa}.`
+      : `Con una o dos tampoco tiene asegurada la ganancia que declaró: su precio mínimo con ella, ${gPesos(minimo)}, ${pasa}.`;
+    const quedaria = !dPocas ? ""
+      : dPocas.veredicto === "deja" ? `le quedarían ${gPesos(dPocas.valor)} como mínimo`
+      : dPocas.veredicto === "depende" ? `podría dejarle hasta ${gPesos(dPocas.mejor)} o costarle ${gPesos(-dPocas.peor)}`
+      : `perdería ${gPesos(-dPocas.mejor)} aun en el mejor de los casos`;
+    /* la pérdida es solo al precio de referencia cuando su mínimo cabe en el presupuesto, la regla del servidor
+       (lib/ganancia, `perdida_al_precio_de_referencia`); en licitación de obra, con los controles de ahora */
+    const aReferencia = d.veredicto === "pierde" && (conCosto ? cabe : g.perdida_al_precio_de_referencia === true);
+    const pisoDicho = conCosto ? minimo : g.piso_rentable;
+    const frasesDos = !dos ? [] : [
+      // la pérdida ya dice en su renglón de qué precio habla: ahí la primera frase sobra
+      d.veredicto === "pierde" ? null : `Esta cuenta está hecha con ${dos.muchas.que_es}.`,
+      quedaria ? `Si llegan una o dos ofertas se suele adjudicar casi por el presupuesto, ${gPesos(dos.pocas.total)}: ahí ${quedaria}.` : null,
+      d.veredicto === "pierde" || !noCabeTxt ? null : noCabeTxt,
+    ].filter(Boolean);
+    const dosTxt = frasesDos.length ? `<p class="mt-2 text-sm" style="color: var(--text-secondary);">${esc(frasesDos.join(" "))}</p>` : "";
+
     const veredictoTxt = d.veredicto === "deja"
       ? `<p class="text-lg font-semibold" style="color: ${VERDE_CUENTA};">Le quedan ${esc(gPesos(d.valor))}</p>
          <p class="text-sm" style="color: var(--text-secondary);">Y hasta ${esc(gPesos(d.mejor))} si no gasta la reserva para imprevistos.</p>`
       /* licitación y menor cuantía con costo (28-oct-2026): la pérdida es al precio de referencia, que no es el precio para
          ganar; ni el rojo ni «no hay escenario», como la tarjeta (lib/ganancia, `perdida_al_precio_de_referencia`) */
-      : d.veredicto === "pierde" && g.perdida_al_precio_de_referencia === true
+      : aReferencia
         ? `<p class="text-lg font-semibold">Al precio de referencia perdería ${esc(gPesos(-d.mejor))}</p>
-           <p class="text-sm" style="color: var(--text-secondary);">Es el precio al que se suele adjudicar aquí, no un requisito para ganar: en licitaciones y menores cuantías el precio, por sí solo, apenas predice quién gana.${g.piso_rentable != null ? ` Su precio mínimo para no perder plata es ${esc(gPesos(g.piso_rentable))}.` : ""}</p>`
+           <p class="text-sm" style="color: var(--text-secondary);">Es ${dos ? esc(dos.muchas.que_es) : "el precio al que se suele adjudicar aquí"}, no un requisito para ganar: en licitaciones y menores cuantías el precio, por sí solo, apenas predice quién gana.${pisoDicho != null ? ` Su precio mínimo para no perder plata es ${esc(gPesos(pisoDicho))}.` : ""}</p>`
       : d.veredicto === "pierde"
         ? `<p class="text-lg font-semibold" style="color: ${ROJO_CUENTA};">Pierde ${esc(gPesos(-d.mejor))}, aun en el mejor de los casos</p>
-           <p class="text-sm" style="color: var(--text-secondary);">Con este precio y este costo, no hay escenario en que este contrato deje plata.</p>`
+           <p class="text-sm" style="color: var(--text-secondary);">${
+             /* con dos precios se dice con cuál, y que con una o dos ofertas tampoco: sin eso se leía «con pocas me salvo» */
+             dos ? `Esa pérdida es con ${esc(dos.muchas.que_es)}.${noCabeTxt ? ` ${esc(noCabeTxt)}` : ""}` : "Con este precio y este costo, no hay escenario en que este contrato deje plata."}</p>`
         : `<p class="text-lg font-semibold">Entre ${esc(gPesos(d.peor))} y ${esc(gPesos(d.mejor))}</p>
            <p class="text-sm" style="color: var(--text-secondary);">Puede dejarle plata o costarle: depende de las dos cosas de abajo. Nadie lo sabe todavía, y por eso no le decimos un número solo.</p>`;
 
@@ -4096,7 +4159,7 @@
 
     $("modal-cuerpo").innerHTML = `
       <div class="space-y-4">
-        <div class="rounded-xl p-4" style="background: var(--bg-inset);">${veredictoTxt}</div>
+        <div class="rounded-xl p-4" style="background: var(--bg-inset);">${veredictoTxt}${dosTxt}</div>
 
         <div>
           <h3 class="mb-1 text-sm font-semibold">La cuenta, línea por línea</h3>
@@ -11510,8 +11573,26 @@
       // el veredicto del servidor se conserva LITERAL; debajo, el paso que falta
       sin.innerHTML = `<p>${esc(pt && pt.veredicto ? pt.veredicto : "No se pudo armar el panel: falta el presupuesto oficial del proceso o el costo.")}</p>${botonPasoQueFalta()}`;
       $("pt-origen").textContent = "";
+      pintarPocas(null);   // …ni la caja y el renglón de los dos precios
       return;
     }
+    /* EN LICITACIÓN, DOS PRECIOS (28-dic-2026, decisión del dueño): la caja del techo pasa a ser la de tres o más ofertas y
+       esta función pinta la de una o dos, con su renglón. Se llama en LAS DOS ramas y con null se oculta Y se vacía: una
+       caja del proceso anterior bajo la cabecera del nuevo es el peor fallo de este panel. Los textos los redacta el
+       servidor (lib/dos_precios_licitacion). Con las tres cajas, la de su mínimo ocupa la fila entera y los dos precios
+       quedan uno al lado del otro. */
+    function pintarPocas(dos) {
+      const p = dos ? dos.pocas : null;
+      $("pt-pocas-caja").classList.toggle("hidden", !p);
+      $("pt-dos-nota").classList.toggle("hidden", !p);
+      $("pt-piso-caja").classList.toggle("sm:col-span-2", !!p);
+      $("pt-pocas-rotulo").textContent = p ? p.rotulo : "";
+      $("pt-pocas").textContent = p ? copRent(p.precio) : "";
+      $("pt-pocas-nota").textContent = p ? p.nota : "";
+      $("pt-dos-nota").textContent = p ? `${dos.cuantas}\n${dos.nota}` : "";   // qué pasa y, en otro renglón, de dónde sale
+    }
+    const dos = pt.dos_precios || null;
+    pintarPocas(dos);
     sin.classList.add("hidden");
     cuerpo.classList.remove("hidden");
     /* después de destapar el cuerpo: la escala se dibuja al ancho REAL de su sitio
@@ -11522,11 +11603,14 @@
     $("pt-presupuesto").textContent = copRent(cf.presupuesto_oficial);
     $("pt-costo").textContent = copRent(cf.costo_total);
     $("pt-costo-nota").textContent = `Su APU · con A, I y utilidad mínima del ${pctRent(cf.utilidad_minima_pct)}`;
+    $("pt-baja-nota").classList.toggle("max-w-lg", !!dos);   // la nota es más larga: con tope de ancho, la cifra sigue en el renglón de su rótulo
     if (cf.baja_esperada_pct != null) {
       /* Con mediana 0 no se dice «0 %» (se lee como «no hay dato»): se dice el
          HECHO, que aquí se adjudica por el presupuesto oficial. */
       $("pt-baja").textContent = cf.baja_esperada_pct <= 0 ? "No baja el precio" : pctRent(cf.baja_esperada_pct);
-      $("pt-baja-nota").textContent = `${cf.baja_procesos} procesos adjudicados${cf.baja_donde ? ` en ${cf.baja_donde}` : ""}${cf.baja_esperada_pct <= 0 ? ": se adjudica por el presupuesto oficial" : ""}${cf.baja_modalidad ? " · " + cf.baja_modalidad : ""}`;
+      $("pt-baja-nota").textContent = `${cf.baja_procesos} procesos adjudicados${cf.baja_donde ? ` en ${cf.baja_donde}` : ""}${cf.baja_esperada_pct <= 0 ? ": se adjudica por el presupuesto oficial" : ""}${cf.baja_modalidad ? " · " + cf.baja_modalidad : ""}${
+        // en licitación los dos precios de abajo separan lo que esta cuenta junta: sin decirlo, 3 % aquí y 6 % abajo parecen contradecirse
+        dos ? ". No separa los de pocas ofertas de los de muchas" : ""}`;
     } else {
       $("pt-baja").textContent = "Sin referencia";
       /* con la lectura fallida no hay «0 comparables»: nadie contó (24-sep-2026) */
@@ -11546,12 +11630,15 @@
     }
     /* en licitación y menor cuantía el techo es una REFERENCIA (28-oct-2026): «probablemente se gana» encima de
        un veredicto que dice «no es un requisito para ganar» era contradecirse en el mismo panel */
-    $("pt-techo-rotulo").textContent = pt.techo_es_referencia ? "El precio al que se suele adjudicar aquí" : "El precio al que probablemente se gana";
+    $("pt-techo-rotulo").textContent = dos ? dos.muchas.rotulo : pt.techo_es_referencia ? "El precio al que se suele adjudicar aquí" : "El precio al que probablemente se gana";
     $("pt-piso").textContent = copRent(cf.piso_rentable);
     $("pt-piso-nota").textContent = cf.piso_es_cota_inferior
       ? "Cota inferior: cargue las deducciones de acta en Ajustes"
       : "Incluye contribución del 5 % y deducciones de acta";
-    if (cf.techo_competitivo != null) {
+    if (dos) {
+      $("pt-techo").textContent = copRent(dos.muchas.precio);
+      $("pt-techo-nota").textContent = dos.muchas.nota;   // ya trae el total con el IVA de la utilidad, si la entidad lo cuenta
+    } else if (cf.techo_competitivo != null) {
       $("pt-techo").textContent = copRent(cf.techo_competitivo);
       /* ≤ 0 y no === 0 (23-sep-2026): con mediana −2 decía «menos lo que suele bajar (−2 %)» sobre
          un techo que ya es el presupuesto; y el lugar sale del servidor (`baja_donde`), no «aquí» */
@@ -11644,7 +11731,9 @@
     const llave = `${nitProceso}|${modalidadProceso}`;
     try { await grupoEnCamino.get(llave); } catch { /* el anterior falló: este lo intenta de nuevo */ }
     if (yo !== grupoPedido) return;
-    const qs = new URLSearchParams({ op: "grupo", entidad_nit: nitProceso, modalidad: modalidadProceso, precio_pct: String(Math.round((precio / po) * 1e6) / 1e4), perfil: ($("perfil") && $("perfil").value) || "" });
+    const qs = new URLSearchParams({ op: "grupo", entidad_nit: nitProceso, modalidad: modalidadProceso, precio_pct: String(Math.round((precio / po) * 1e6) / 1e4), perfil: ($("perfil") && $("perfil").value) || "",
+      // con el tipo y el objeto el servidor sabe si es licitación de OBRA: ahí los dos precios ya dicen lo de «por competencia», y lo calla
+      tipo_trabajo: tipoProceso, objeto: String(($("objeto") && $("objeto").value) || "").trim().slice(0, 300) });
     const promesa = api(`/api/apu?${qs}`);
     grupoEnCamino.set(llave, promesa);
     let r;
@@ -11718,8 +11807,13 @@
        con la regla del IVA de la utilidad; una respuesta anterior sin el campo
        cae a la cuenta de antes */
     const rm = cf.rango_mitad_precio;
+    /* en licitación (28-dic-2026) la franja es la de los CENTROS de las ofertas cuando llegan tres o más, que es lo que
+       marca ese precio; la de la entidad junta procesos con pocas y con muchas ofertas y no lo rodea. Con dos precios la
+       escala lleva una marca más, y a 390 px el rótulo largo de la franja quedaba atravesado por las guías de las otras
+       (medido en Chromium): lo que es la franja se dice debajo, en la nota, que además se lee en letra grande */
+    const dos = pt.dos_precios || null;
     const rango = rm && n(rm.desde) != null && n(rm.hasta) != null && rm.hasta > rm.desde
-      ? { desde: n(rm.desde), hasta: n(rm.hasta), rotulo: "aquí cayó la mitad de las adjudicaciones" }
+      ? { desde: n(rm.desde), hasta: n(rm.hasta), rotulo: dos ? "" : "aquí cayó la mitad de las adjudicaciones" }
       : !("rango_mitad_precio" in cf) && bajaMenorPct != null && bajaMayorPct != null && bajaMayorPct > bajaMenorPct
         ? { desde: po * (1 - bajaMayorPct / 100), hasta: po * (1 - bajaMenorPct / 100), rotulo: "aquí cayó la mitad de las adjudicaciones" }
         : null;
@@ -11728,11 +11822,13 @@
       ? { rotulo: "su precio máximo con el IVA de la utilidad", valor: n(cf.precio_maximo) }
       : { rotulo: "presupuesto oficial", valor: po };
     const marcador = precio != null && precio > 0 ? { rotulo: "su precio", valor: precio } : null;
+    const anchoEscala = dibujo.clientWidth || (dos ? Math.min(620, (Number(window.innerWidth) || 0) - 82) : 0);
     const svg = window.Pulso.escalaPosicion({
       marcas: [
         { rotulo: "lo que le cuesta", valor: costo },
         { rotulo: "por debajo pierde plata", valor: piso },
-        { rotulo: pt.techo_es_referencia ? "precio al que se suele adjudicar" : "precio al que suele ganarse", valor: techo },
+        { rotulo: dos ? dos.muchas.corto : pt.techo_es_referencia ? "precio al que se suele adjudicar" : "precio al que suele ganarse", valor: techo },
+        ...(dos ? [{ rotulo: dos.pocas.corto, valor: dos.pocas.precio }] : []),
         tope,
       ],
       marcador,
@@ -11740,15 +11836,20 @@
       /* el nombre accesible SÍ lleva las cifras, con el mismo formato del panel:
          quien no ve el dibujo tiene que poder leer lo mismo */
       aria: `${marcador ? `Su precio ${copRent(precio)}. ` : ""}Le cuesta ${copRent(costo)}; `
-        + `por debajo de ${copRent(piso)} pierde plata; ${pt.techo_es_referencia ? "se suele adjudicar en" : "suele ganarse en"} ${copRent(techo)}; `
+        + `por debajo de ${copRent(piso)} pierde plata; ${dos ? "con tres o más ofertas el centro suele quedar en" : pt.techo_es_referencia ? "se suele adjudicar en" : "suele ganarse en"} ${copRent(techo)}; `
+        + (dos ? `con una o dos se suele adjudicar en ${copRent(dos.pocas.precio)}; ` : "")
         + (tope.valor !== po ? `con el IVA de la utilidad su precio cabe hasta ${copRent(tope.valor)}; ` : "")
         + `el presupuesto oficial es ${copRent(po)}.`,
       /* el ancho REAL del sitio donde va: así la letra mide 11 px en el teléfono y
          en el escritorio, y lo que cambia es cuántos rótulos caben por fila */
-      ancho: dibujo.clientWidth || undefined,
+      /* en licitación, calculado con el sitio oculto (se abre después) se usa el ancho de la pantalla: con el fijo la
+         letra quedaba en 5,5 px a 390; y en lo angosto, sus cinco marcas van numeradas con la lista debajo */
+      ancho: anchoEscala || undefined,
+      leyenda: !!dos && anchoEscala > 0 && anchoEscala < 560,
     });
     dibujo.innerHTML = svg;
-    nota.textContent = rango ? "" : "El rango en el que cayó la mitad de las adjudicaciones no se pudo medir aquí.";
+    nota.textContent = dos ? (rango ? "La franja de color es donde quedó el centro de las ofertas en la mitad de los procesos con tres o más." : "")
+      : rango ? "" : "El rango en el que cayó la mitad de las adjudicaciones no se pudo medir aquí.";
     caja.classList.toggle("hidden", !svg);
   }
 
@@ -11889,7 +11990,16 @@
     const a = c.ajuste_competitivo || {};
     const piso = c.precio_piso || {};
     const partes = [];
-    if (a.aplicable) {
+    if (a.aplicable && a.dos_precios) {
+      /* EN LICITACIÓN (28-dic-2026): los dos precios del panel, y la baja de la entidad como lo que es, un hecho suyo que no
+         los explica. Sin historial de la entidad viene en null y no se dice: `pctRent(null)` pintaría «—» como si hubiera */
+      const precioDe = (x) => `<p class="mt-1">${esc(x.rotulo)}: <strong>${copRent(x.precio)}</strong><br><span class="text-gray-500">${esc(x.nota)}</span></p>`;   // la nota dice qué es ese precio, y su total con el IVA de la utilidad
+      const lugar = c.piso_techo && c.piso_techo.cifras ? c.piso_techo.cifras.baja_donde : null;
+      partes.push(precioDe(a.dos_precios.muchas) + precioDe(a.dos_precios.pocas)
+        + (a.baja_propia_pct == null ? "" : `<p class="mt-1">${a.baja_propia_pct < 0 ? `Su oferta pasa el presupuesto oficial en ${pctRent(-a.baja_propia_pct)}` : `Su oferta descuenta ${pctRent(a.baja_propia_pct)}`}.</p>`)
+        + (a.baja_mediana_pct != null ? `<p class="mt-1 text-gray-500">Lo que se suele bajar en ${esc(lugar || "esta zona")}: ${a.baja_mediana_pct <= 0 ? "nada, se adjudica por el presupuesto oficial" : pctRent(a.baja_mediana_pct)}
+          (${a.procesos_contados} procesos, con pocas y con muchas ofertas).</p>` : ""));
+    } else if (a.aplicable) {
       partes.push(`<p><strong>Baja mediana del mercado: ${pctRent(a.baja_mediana_pct)}</strong>
         <span class="text-gray-500">(${esc(a.granularidad_utilizada || "")}, ${a.procesos_contados} procesos)</span></p>
         <p class="mt-1">${esc(a.rotulo_precio || "Precio sugerido")}: <strong>${copRent(a.precio_sugerido)}</strong>${a.total_sugerido != null && a.total_sugerido > a.precio_sugerido

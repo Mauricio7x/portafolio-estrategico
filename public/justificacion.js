@@ -61,6 +61,15 @@
     const d = pt && pt.cifras ? pt.cifras.baja_donde : null;
     return typeof d === "string" && d.trim() ? d.trim() : "esta zona";
   };
+  /* EN LICITACIÓN DE OBRA, EL PRECIO DE REFERENCIA DEPENDE DE CUÁNTAS OFERTAS LLEGUEN (28-dic-2026), contado en las de
+     todo el país (lib/dos_precios_licitacion). Aquí va solo el de tres o más, con su condición dicha: este papel sustenta un
+     precio bajo, y «con una o dos se adjudica cerca del 99,96 %» era un argumento contra quien lo firma (revisión de pantallas). Decir aquí «al que se suele adjudicar en esta entidad» sobre esas
+     cifras sería falso en el papel que se manda a la entidad; y con tres o más es el CENTRO de las ofertas, no lo que se
+     adjudica (con 3 a 9 no coinciden: revisión adversaria). La fuente la redacta el servidor. */
+  function dosPreciosEnPapel(dos) {
+    const plata = (x) => `(<strong>${cop(x.total)}</strong>${x.total > x.precio ? `; sin el IVA sobre la utilidad, ${cop(x.precio)}` : ""})`;
+    return `<p>Precio de referencia: en las licitaciones de obra depende de cuántas ofertas se presentan. Cuando llegan tres o más, el centro de las ofertas suele quedar cerca del ${esc(pct(dos.muchas.pct, 2))} del presupuesto oficial ${plata(dos.muchas)}. ${esc(dos.fuente_de_muchas || "")} Fuente: procesos y ofertas publicados en SECOP II.</p>`;
+  }
   const ORIGEN = {
     catalogo: `Catálogo de ${MARCA.nombre} (APU calibrado con contrato adjudicado)`,
     archivo: "Precio del archivo importado por el oferente",
@@ -132,7 +141,7 @@
       <p>Precio mínimo del oferente para no trabajar a pérdida (utilidad mínima ${esc(pct(pt.cifras.utilidad_minima_pct))},
         contribución de obra pública${pt.cifras.piso_es_cota_inferior ? "" : " y deducciones de acta"} incluidas):
         <strong>${cop(pt.cifras.piso_rentable)}</strong>${pt.cifras.piso_es_cota_inferior ? " (cota inferior: las deducciones de acta no están cargadas)" : ""}.</p>
-      ${pt.cifras.techo_competitivo != null ? `<p>Precio de referencia al que se suele adjudicar en ${esc(dondeSeMidio(pt))}: <strong>${cop(pt.cifras.adjudicacion_esperada != null ? pt.cifras.adjudicacion_esperada : pt.cifras.techo_competitivo)}</strong>${pt.cifras.adjudicacion_esperada != null && pt.cifras.adjudicacion_esperada > pt.cifras.techo_competitivo ? `; sin el IVA sobre la utilidad, ${cop(pt.cifras.techo_competitivo)}` : ""}.</p>` : ""}
+      ${pt.dos_precios ? dosPreciosEnPapel(pt.dos_precios) : pt.cifras.techo_competitivo != null ? `<p>Precio de referencia al que se suele adjudicar en ${esc(dondeSeMidio(pt))}: <strong>${cop(pt.cifras.adjudicacion_esperada != null ? pt.cifras.adjudicacion_esperada : pt.cifras.techo_competitivo)}</strong>${pt.cifras.adjudicacion_esperada != null && pt.cifras.adjudicacion_esperada > pt.cifras.techo_competitivo ? `; sin el IVA sobre la utilidad, ${cop(pt.cifras.techo_competitivo)}` : ""}.</p>` : ""}
       <p>La oferta de <strong>${cop(precio)}</strong> ${precio != null && pt.cifras.piso_rentable != null && precio >= pt.cifras.piso_rentable
         ? "está por encima del precio mínimo del oferente: cubre el costo directo, la administración, los imprevistos y la utilidad mínima declarada."
         : "está por debajo del precio mínimo calculado con la utilidad mínima declarada; el oferente asume esa diferencia con cargo a su utilidad y lo declara."}</p>`

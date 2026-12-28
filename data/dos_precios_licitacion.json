@@ -1,0 +1,65 @@
+{
+ "formato": 1,
+ "que_es": "Licitaciones de obra adjudicadas: a cuánto se adjudica, en % del presupuesto oficial, según cuántas ofertas llegaron. Con tres o más, la mediana del centro de las ofertas de cada proceso; con una o dos, y aparte con tres a cinco, la mediana de lo adjudicado. Conteos y porcentajes, ningún proceso ni entidad con nombre. La lee lib/dos_precios_licitacion.js.",
+ "modalidad": "licitacion",
+ "generado": "2026-12-28",
+ "fuente": "datos.gov.co · p6dx-8zbt (procesos) y wi7w-2nvm (ofertas), bajados el 2026-12-27",
+ "generador": "node tools/investigacion/dos_precios.js <carpeta> --data",
+ "adjudicadas_desde": "2026-06-24",
+ "adjudicadas_hasta": "2026-12-22",
+ "adjudicadas": 618,
+ "una_o_dos": {
+  "procesos": 145,
+  "con_precio": 142,
+  "adjudicado_pct": {
+   "p25": 99.73,
+   "p50": 99.96,
+   "p75": 100
+  }
+ },
+ "tres_o_mas": {
+  "procesos": 473,
+  "con_centro": 462,
+  "entidades": 218,
+  "centro_pct": {
+   "p25": 93.66,
+   "p50": 94.1,
+   "p75": 95.04
+  },
+  "con_precio": 429,
+  "adjudicado_pct": {
+   "p25": 93.02,
+   "p50": 94.08,
+   "p75": 97.27
+  }
+ },
+ "tres_a_cinco": {
+  "procesos": 68,
+  "con_precio": 65,
+  "adjudicado_pct": {
+   "p25": 95.5,
+   "p50": 98.67,
+   "p75": 99.98
+  }
+ },
+ "prueba": {
+  "anio": 2026,
+  "como": "cada licitación que cerró en 2026 y ya se adjudicó, contra la tabla que habría estado puesta al empezar el trimestre en que cerró. «de» son todas esas, se hayan podido comparar o no",
+  "tres_o_mas": {
+   "procesos": 676,
+   "de": 702,
+   "entidades": 279,
+   "error_tipico": 0.76,
+   "error_medio": 1.44,
+   "nueve_de_diez": 4.79
+  },
+  "una_o_dos": {
+   "procesos": 240,
+   "de": 250,
+   "entidades": 136,
+   "error_tipico": 0.03,
+   "error_medio": 0.6,
+   "nueve_de_diez": 1.49
+  }
+ }
+}

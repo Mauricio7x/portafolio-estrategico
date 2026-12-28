@@ -25,7 +25,7 @@
 const fs = require("fs"), path = require("path");
 const B = require("./bancada.js"), M = require("./metricas.js");
 const P = require("../../lib/probabilidad.js"), H = require("../../lib/habiles.js"), CAP = require("../../lib/capacidad.js"), EJ = require("../../lib/contratos_en_ejecucion.js");
-const PT = require("../../lib/apu/piso_techo.js"), CALC = require("../../lib/apu/calculo.js"), RP = require("../../lib/reparto.js"), G = require("../../lib/grupo_ofertas.js"), CT = require("../../lib/competencia_por_tamano.js");
+const PT = require("../../lib/apu/piso_techo.js"), CALC = require("../../lib/apu/calculo.js"), RP = require("../../lib/reparto.js"), G = require("../../lib/grupo_ofertas.js"), { normNombre } = require("../../lib/ofertas.js"), CT = require("../../lib/competencia_por_tamano.js");
 const EV = require("../../lib/evaluacion.js"), DP = require("../../lib/documentos_proceso.js");
 const { smmlvHoy } = require("../../lib/salario_minimo.js"), CI = require("../../lib/censo_ingesta.js"), PY = require("../../lib/proyeccion.js"), UN = require("../../lib/unspsc.js");
 
@@ -121,50 +121,97 @@ async function ganadoresSinNit({ filas, corte, hasta, meses }) {
   return { titular: `${co(fuera.valor)} de cada 100 obras adjudicadas no entran al índice de baja (${co(porNit.valor)}, porque SECOP publica al ganador sin NIT); la baja típica de las que sí entran es ${co(med(usadas), 2)} %.`, cifras: [fuera, porNit, ...mueve] };
 }
 
-/* 5 · LA REFERENCIA DE PRECIO, UNA CIFRA O DOS, en licitación y menor cuantía. Hoy la pantalla da UNA (a cuánto se suele
-   adjudicar aquí). Lo que pasa depende de cuántos lleguen: con una o dos ofertas se adjudica casi al presupuesto; con tres o más,
-   el puntaje premia quedar cerca del centro de lo que ofrecieron todos. Se comparan los dos casos POR SEPARADO porque quien
-   oferta no sabe en cuál está: una prueba que solo mira el que salió bien se copia la respuesta. La propuesta: el presupuesto, si
-   llegan una o dos; y si llegan más, el centro de las ofertas de la entidad en los últimos 12 meses (o del país, si la entidad
-   no tiene tres procesos). Lo real: el valor adjudicado en el primer caso, el centro de las ofertas que llegaron en el segundo. */
+/* 5 · LA REFERENCIA DE PRECIO en licitación y menor cuantía. Lo que pasa depende de cuántos lleguen: con una o dos ofertas se
+   adjudica casi al presupuesto; con tres o más, el puntaje premia quedar cerca del centro de lo que ofrecieron todos. Se miden los
+   dos casos POR SEPARADO porque quien oferta no sabe en cuál está: una prueba que solo mira el que salió bien se copia la
+   respuesta. Lo real: el valor adjudicado en el primer caso, el centro de las ofertas que llegaron en el segundo.
+   · EN LICITACIÓN la pantalla da DOS precios (28-dic-2026), los de todo el país en seis meses, de una tabla que se renueva cada
+     trimestre. A cada proceso se le compara la tabla que estaba puesta al empezar su trimestre (dos_precios.js), jamás la de hoy, que
+     ya vio lo que pasó. `hoy_` mira todas las que la pantalla cubre (cuántas son, en `salen_`), tenga o no historial la entidad;
+     la cifra única de antes (el presupuesto menos lo que baja la entidad) se sigue midiendo aparte, donde sí lo tiene, para que se
+     vea cuánto se ganó. A cuántas se pudo comparar también tiene vara (`se_sabe_`): una prueba que deja por fuera las difíciles se
+     pone la nota sola.
+   · EN MENOR CUANTÍA da UNA. La propuesta: el presupuesto, si llegan una o dos; y si llegan más, el centro de las ofertas de la
+     entidad en los últimos 12 meses (o del país, si la entidad no tiene tres procesos).
+   La vara de un punto es la de siempre: no se movió al publicar los dos precios. Con la tabla que habría estado puesta cada
+   trimestre, el caso típico con tres o más ofertas quedó de 2022 a 2026 a 0,66 · 0,69 · 1,00 · 1,02 · 0,76: un año malo se pasa
+   por centésimas, y entonces lo que toca es mirar por qué, no aflojarla. */
 const dia = (s) => (s ? Math.floor(Date.parse(`${String(s).slice(0, 10)}T00:00:00Z`) / 864e5) : null);
+/* La ÚNICA lectura de las ofertas bajadas: la usan esta prueba y la tabla que se publica (dos_precios.js).
+   EL CENTRO de un proceso es la oferta de la mitad, en % del presupuesto, contando una por oferente.
+   · En licitación una oferta rara no bota el proceso: de cada oferente, la mediana de las suyas que caen en el rango y, con tres
+     oferentes o más, la mediana de todos. Botándolo entero, la prueba miraba 529 de las 702 licitaciones adjudicadas que cerraron en 2026
+     con tres o más ofertas, y las que faltaban eran las que peor salían. Quien oferta no puede saber antes si la suya va a ser de las que
+     se dejan comparar (28-dic-2026).
+   · En menor cuantía, la regla con que Precios compara su precio con los de la entidad (`procesosComparables`), que sí lo bota. */
+const EN_RANGO = (p) => p >= 70 && p <= 100.0001;   // en % del presupuesto; fuera de ahí es un lote, un error de captura o una oferta que no se acepta
+/* QUÉ TIPO DE TRABAJO LEE LA APLICACIÓN en cada proceso: en los de interventoría no da los dos precios. Los
+   procesos de `ofertas` no traen el objeto; si la carpeta trae también `historico`, el nombre sale de ahí. Sin él no se sabe (null),
+   y entonces manda el literal de la modalidad, como en la aplicación. La descripción, que la
+   aplicación también lee, no se baja: con ella, ninguna de las de 2026 cambia (28-dic-2026). */
+function tiposDeTrabajo(carpeta, ids) {
+  const D = path.join(carpeta, "historico"), tipos = new Map(); if (!ids.size || !fs.existsSync(D)) return tipos;
+  const { tipoTrabajoDe } = require("../../lib/filtros_lista.js");
+  for (const f of fs.readdirSync(D).filter((x) => /^\d{4}-\d\d-\d\d\.json$/.test(x))) for (const r of JSON.parse(fs.readFileSync(path.join(D, f), "utf8"))) if (ids.has(r.id_del_portafolio)) tipos.set(r.id_del_portafolio, tipoTrabajoDe(r));
+  return tipos;
+}
 function ofertasPorProceso(carpeta) {
   const D = path.join(carpeta, "ofertas"), por = new Map(), json = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
   for (const f of fs.readdirSync(path.join(D, "procesos")).filter((x) => /^obra_\d+\.json$/.test(x))) for (const r of json(path.join(D, "procesos", f))) {
     const m = modalidadDe(r), pb = num(r.precio_base), va = num(r.valor_total_adjudicacion), n = num(r.respuestas_al_procedimiento), rec = dia(r.fecha_de_recepcion_de); if (!["licitacion", "abreviada"].includes(m) || !(pb > 0) || !r.id_del_portafolio || rec == null) continue;
-    const pct = va > 0 ? (va * 100) / pb : null, x = { id: r.id_del_portafolio, m, e: String(r.nit_entidad || "").replace(/\D/g, ""), pb, rec, sale: dia(r.fecha_adjudicacion), pct: pct != null && pct >= 70 && pct <= 100.0001 ? pct : null, n, centro: null }, y = por.get(x.id); if (!y || (y.n || 0) < (n || 0)) por.set(x.id, x);
+    const pct = va > 0 ? (va * 100) / pb : null, x = { id: r.id_del_portafolio, m, modalidad: r.modalidad_de_contratacion, e: String(r.nit_entidad || "").replace(/\D/g, ""), pb, rec, sale: dia(r.fecha_adjudicacion), pct: pct != null && EN_RANGO(pct) ? pct : null, n, centro: null, conjuntos: [] }, y = por.get(x.id); if (!y || (y.n || 0) < (n || 0)) por.set(x.id, x);
   }
-  const presupuestos = new Map([...por.values()].map((x) => [x.id, x.pb]));
-  for (const d of fs.readdirSync(D).filter((x) => /^ofertas_/.test(x))) for (const f of fs.readdirSync(path.join(D, d))) for (const c of G.procesosComparables(presupuestos, json(path.join(D, d, f)))) { const x = por.get(c.id); if (x && x.centro == null) { x.centro = M.mediana(c.ofertas_pct); x.ofertas = c.ofertas_pct.length; } }
+  const presupuestos = new Map([...por.values()].filter((x) => x.m === "abreviada").map((x) => [x.id, x.pb])), suyas = new Map();
+  for (const d of fs.readdirSync(D).filter((x) => /^ofertas_/.test(x))) for (const f of fs.readdirSync(path.join(D, d))) {
+    const filas = json(path.join(D, d, f)), conjunto = d.replace("ofertas_", ""), anota = (x) => { if (!x.conjuntos.includes(conjunto)) x.conjuntos.push(conjunto); };
+    for (const c of G.procesosComparables(presupuestos, filas)) { const x = por.get(c.id); if (x.centro == null) { x.centro = M.mediana(c.ofertas_pct); x.ofertas = c.ofertas_pct.length; anota(x); } }
+    /* las de licitación se juntan de todos los archivos antes de sacar el centro: un proceso puede venir repartido */
+    for (const o of filas) {
+      const x = por.get(String(o.id_del_proceso_de_compra || "").trim()); if (!x || x.m !== "licitacion") continue;
+      const quien = normNombre(o.nombre_proveedor), v = num(o.valor_de_la_oferta); if (!quien || quien === "CONFIDENCIAL" || !(v > 0)) continue;
+      if (!suyas.has(x)) suyas.set(x, new Map()); const de = suyas.get(x); if (!de.has(quien)) de.set(quien, new Set()); de.get(quien).add(Math.round(v)); anota(x);
+    }
+  }
+  for (const [x, de] of suyas) { const una = [...de.values()].map((s) => [...s].map((v) => (v * 100) / x.pb).filter(EN_RANGO)).filter((a) => a.length).map((a) => M.mediana(a)); if (una.length >= G.MIN_OFERTAS) { x.centro = M.mediana(una); x.ofertas = una.length; } }
+  const tipos = tiposDeTrabajo(carpeta, new Set([...por.values()].filter((x) => x.m === "licitacion").map((x) => x.id)));
+  for (const x of por.values()) x.tipo = tipos.get(x.id) || null;
   return [...por.values()];
 }
 async function referenciaDePrecio({ carpeta, corte, hasta, indices }) {
+  const { contraLaPuesta } = require("./dos_precios.js"); // diferido: ese archivo lee las ofertas con la función de arriba
   const { despues, x: I } = await indices(), L = ofertasPorProceso(carpeta), fila = new Map(), T = [], desde = dia(corte), fin = dia(hasta); for (const r of despues) if (r.id_del_portafolio && !fila.has(r.id_del_portafolio)) fila.set(r.id_del_portafolio, r);
   const conCentro = { licitacion: [], abreviada: [] }; for (const y of L) if (y.centro != null && y.sale != null) conCentro[y.m].push(y);
+  const pantalla = new Map(contraLaPuesta(L, desde, fin).map((f) => [f.id, f.dice]));
   for (const x of L) {
-    if (x.rec < desde || x.rec >= fin || x.pct == null || !(x.n >= 1)) continue; const r = fila.get(x.id), b = r ? B.IB.bajaDeMercado(I.indiceBaja, r) : null; if (!b || b.nivel === "sin_dato" || b.baja_mediana == null) continue;
-    const f = { e: x.e, m: x.m, pocas: x.n <= 2, hoy: 100 - b.baja_mediana, real: null, nueva: null, pais: null, propia: 0, frase: null };
+    if (x.rec < desde || x.rec >= fin || !(x.n >= 1)) continue; const r = fila.get(x.id), b = r ? B.IB.bajaDeMercado(I.indiceBaja, r) : null, una = b && b.nivel !== "sin_dato" && b.baja_mediana != null ? 100 - b.baja_mediana : null, dos = x.m === "licitacion";
+    if (!dos && (x.pct == null || una == null)) continue;
+    const f = { e: x.e, m: x.m, pocas: x.n <= 2, hoy: dos ? pantalla.get(x.id) : una, una, real: null, nueva: null, pais: null, propia: 0, frase: null };
     if (f.pocas) { f.real = x.pct; f.nueva = 100; } else {
       const antes = conCentro[x.m].filter((y) => y.sale < x.rec && y.sale >= x.rec - 365), suyos = antes.filter((y) => y.e === x.e), usa = suyos.length >= 3 ? suyos : antes.length >= 20 ? antes : null;
       f.propia = suyos.length >= 3 ? 1 : 0; f.real = x.centro; f.nueva = usa ? M.mediana(usa.map((y) => y.centro)) : null; f.pais = antes.length >= 20 ? M.mediana(antes.map((y) => y.centro)) : null;
-      const h = G.referenciaPorCompetencia(L.filter((y) => y.m === x.m && y.e === x.e && y.sale != null && y.sale < x.rec && y.pct != null && y.n >= 1).sort((p, q) => q.rec - p.rec).slice(0, 200).map((y) => [y.pct, Math.round(y.n)])); f.frase = h ? h.mucha.mediana_pct : null;
+      const h = dos ? null : G.referenciaPorCompetencia(L.filter((y) => y.m === x.m && y.e === x.e && y.sale != null && y.sale < x.rec && y.pct != null && y.n >= 1).sort((p, q) => q.rec - p.rec).slice(0, 200).map((y) => [y.pct, Math.round(y.n)])); f.frase = h ? h.mucha.mediana_pct : null;
     }
     T.push(f);
   }
-  const cifras = [], lejos = (k) => (f) => Math.abs(f[k] - f.real);
-  for (const m of ["licitacion", "abreviada"]) {
-    const F = T.filter((f) => f.m === m), casos = [["tres", "con tres o más ofertas", F.filter((f) => !f.pocas && f.real != null && f.nueva != null)], ["pocas", "con una o dos ofertas", F.filter((f) => f.pocas)]];
-    cifras.push(razon(`una_o_dos_${m}`, `${NOMBRE[m]}: a cuántas llegaron una o dos ofertas`, F, (f) => [f.pocas ? 1 : 0, 1]));
-    for (const [k, q, C] of casos) cifras.push(tipico(`hoy_${k}_${m}`, `${NOMBRE[m]} ${q}: error típico de la cifra de la pantalla`, C, lejos("hoy")), tipico(`dos_precios_${k}_${m}`, `${NOMBRE[m]} ${q}: error típico con dos precios`, C, lejos("nueva")), media(`gana_${k}_${m}`, `${NOMBRE[m]} ${q}: lo que bajaría el error medio`, C, (f) => lejos("hoy")(f) - lejos("nueva")(f)));
-    const muchas = F.filter((f) => !f.pocas), conFrase = muchas.filter((f) => f.frase != null && f.real != null);
-    cifras.push(razon(`propia_${m}`, `${NOMBRE[m]} con tres o más: la entidad tiene tres procesos suyos en 12 meses`, muchas, (f) => [f.propia, 1]), razon(`se_sabe_${m}`, `${NOMBRE[m]} con tres o más: se publicaron las ofertas y se pudo comparar`, muchas, (f) => [f.real != null && f.nueva != null ? 1 : 0, 1], { ideal: 100 }));
+  const cifras = [], lejos = (k) => (f) => Math.abs(f[k] - f.real), baja = (a, b) => (f) => lejos(a)(f) - lejos(b)(f), F = T.filter((f) => f.m === "licitacion"), N = T.filter((f) => f.m === "abreviada"), con = (A, ...k) => A.filter((f) => [f.real, ...k.map((q) => f[q])].every((v) => v != null));
+  /* licitación: los dos precios que se ven, contra la cifra única que se veía y contra mirar primero a la entidad */
+  const tresL = F.filter((f) => !f.pocas), pocasL = F.filter((f) => f.pocas);
+  cifras.push(razon("una_o_dos_licitacion", "licitación: a cuántas llegaron una o dos ofertas", F, (f) => [f.pocas ? 1 : 0, 1]), razon("salen_licitacion", "licitación: en cuántas la pantalla da los dos precios", F, (f) => [f.hoy != null ? 1 : 0, 1], { ideal: 100 }));
+  for (const [k, q, C] of [["tres", "con tres o más ofertas", tresL], ["pocas", "con una o dos ofertas", pocasL]]) cifras.push(tipico(`hoy_${k}_licitacion`, `licitación ${q}: error típico del precio que da la pantalla para ese caso`, con(C, "hoy"), lejos("hoy")),
+    tipico(`una_sola_${k}_licitacion`, `licitación ${q}: error típico de la cifra única que daba antes, donde la entidad tiene historial`, con(C, "una"), lejos("una")), media(`gana_${k}_licitacion`, `licitación ${q}: lo que bajó el error medio al pasar de una cifra a dos precios`, con(C, "hoy", "una"), baja("una", "hoy")));
+  cifras.push(razon("se_sabe_licitacion", "licitación con tres o más: se publicaron las ofertas y se pudo comparar", tresL, (f) => [f.real != null && f.hoy != null ? 1 : 0, 1], { ideal: 100 }), razon("propia_licitacion", "licitación con tres o más: la entidad tiene tres procesos suyos en 12 meses", tresL, (f) => [f.propia, 1]),
+    tipico("entidad_tres_licitacion", "licitación con tres o más: error típico si se mirara primero a la entidad, con sus últimos 12 meses", con(tresL, "hoy", "nueva"), lejos("nueva")), media("gana_entidad_licitacion", "licitación con tres o más: lo que bajaría el error medio por mirar primero a la entidad", con(tresL, "hoy", "nueva"), baja("hoy", "nueva")));
+  /* menor cuantía: la cifra única que se ve, contra los dos precios que se proponen */
+  const tresM = N.filter((f) => !f.pocas), conPais = con(tresM, "nueva", "pais"), conFrase = con(tresM, "frase");
+  cifras.push(razon("una_o_dos_abreviada", "menor cuantía: a cuántas llegaron una o dos ofertas", N, (f) => [f.pocas ? 1 : 0, 1]));
+  for (const [k, q, C] of [["tres", "con tres o más ofertas", con(tresM, "nueva")], ["pocas", "con una o dos ofertas", N.filter((f) => f.pocas)]]) cifras.push(tipico(`hoy_${k}_abreviada`, `menor cuantía ${q}: error típico de la cifra de la pantalla`, C, lejos("hoy")), tipico(`dos_precios_${k}_abreviada`, `menor cuantía ${q}: error típico con dos precios`, C, lejos("nueva")), media(`gana_${k}_abreviada`, `menor cuantía ${q}: lo que bajaría el error medio`, C, baja("hoy", "nueva")));
+  cifras.push(razon("propia_abreviada", "menor cuantía con tres o más: la entidad tiene tres procesos suyos en 12 meses", tresM, (f) => [f.propia, 1]), razon("se_sabe_abreviada", "menor cuantía con tres o más: se publicaron las ofertas y se pudo comparar", tresM, (f) => [f.real != null && f.nueva != null ? 1 : 0, 1], { ideal: 100 }),
     /* ¿hace falta mirar a la entidad, o basta un solo número para todo el país? A igual resultado gana lo más simple */
-    const conPais = muchas.filter((f) => f.real != null && f.nueva != null && f.pais != null);
-    cifras.push(tipico(`pais_tres_${m}`, `${NOMBRE[m]} con tres o más: error típico con un solo número para todo el país`, conPais, lejos("pais")), media(`gana_entidad_${m}`, `${NOMBRE[m]} con tres o más: lo que baja el error medio por mirar a la entidad y no solo al país`, conPais, (f) => lejos("pais")(f) - lejos("nueva")(f)));
-    if (conFrase.length >= 100) cifras.push(tipico(`frase_tres_${m}`, `${NOMBRE[m]} con tres o más: error típico del renglón «con tres o más» de Precios, donde sale`, conFrase, lejos("frase")));
-  }
-  const de = (id) => cifras.find((c) => c.id === id).valor, lic = T.filter((f) => f.m === "licitacion");
-  return { titular: `En licitación, con tres o más ofertas la cifra de la pantalla queda a ${co(de("hoy_tres_licitacion"), 2)} puntos del centro de las ofertas en el caso típico, y con dos precios a ${co(de("dos_precios_tres_licitacion"), 2)} (con un solo número para todo el país, a ${co(de("pais_tres_licitacion"), 2)}); con una o dos, a ${co(de("hoy_pocas_licitacion"), 2)} y a ${co(de("dos_precios_pocas_licitacion"), 2)} de lo adjudicado (${lic.length} licitaciones de ${new Set(lic.map((f) => f.e)).size} entidades).`, cifras };
+    tipico("pais_tres_abreviada", "menor cuantía con tres o más: error típico con un solo número para todo el país", conPais, lejos("pais")), media("gana_entidad_abreviada", "menor cuantía con tres o más: lo que baja el error medio por mirar a la entidad y no solo al país", conPais, baja("pais", "nueva")));
+  if (conFrase.length >= 100) cifras.push(tipico("frase_tres_abreviada", "menor cuantía con tres o más: error típico del renglón «con tres o más» de Precios, donde sale", conFrase, lejos("frase")));
+  const cual = (id) => cifras.find((c) => c.id === id), de = (id) => co(cual(id).valor, 2);
+  /* en licitación se miran todas y ya no solo aquellas cuya entidad tiene historial: se declara, para que medir.js no compare dos grupos distintos */
+  return { poblacion: "obra, con el índice de todos los contratos; en licitación, todas las que cerraron y ya se adjudicaron", titular: `En licitación, con tres o más ofertas el precio de la pantalla queda a ${de("hoy_tres_licitacion")} puntos del centro de las ofertas en el caso típico (${cual("hoy_tres_licitacion").n} de las ${tresL.length} que cerraron y ya se adjudicaron), y con una o dos, a ${de("hoy_pocas_licitacion")} de lo adjudicado (${cual("hoy_pocas_licitacion").n} de ${pocasL.length}); la cifra única que daba antes quedaba a ${de("una_sola_tres_licitacion")} y a ${de("una_sola_pocas_licitacion")}. En menor cuantía sigue dando una sola: con tres o más queda a ${de("hoy_tres_abreviada")}, y con dos precios quedaría a ${de("dos_precios_tres_abreviada")}.`, cifras };
 }
 
 /* 6 · EL CALENDARIO contra la actividad: un día hábil casi sin adjudicaciones ni cierres es un festivo que falta. */
@@ -269,7 +316,7 @@ const PRUEBAS = {
   "una-o-dos-ofertas": { pregunta: "¿Acierta el orden «Las menos peleadas»? ¿Llegan una o dos ofertas tan seguido como espera?", necesita: ["historico"], casos: 1500, acepta: { diferencia: 5, con_anuncio: 10 }, medir: unaODosOfertas },
   "baja-de-referencia": { pregunta: "¿Qué tan lejos queda la baja de referencia de la que hubo en obra?", necesita: ["historico"], casos: 1500, acepta: { error_mediano: 1, con_referencia: 10 }, medir: bajaDeReferencia },
   "ganadores-sin-nit": { pregunta: "¿Cuántas obras adjudicadas se quedan por fuera del índice de baja?", necesita: ["historico"], casos: 1500, acepta: { quedan_por_fuera: 10 }, medir: ganadoresSinNit },
-  "referencia-de-precio": { pregunta: "¿Acierta más una sola referencia de precio, o una para cuando llegan pocos y otra para cuando llegan muchos?", necesita: ["historico", "ofertas"], casos: 300, acepta: { hoy_: 1 }, medir: referenciaDePrecio },
+  "referencia-de-precio": { pregunta: "¿Qué tan cerca de lo que pasó quedan los precios que da la pantalla: los dos de licitación y el único de menor cuantía?", necesita: ["historico", "ofertas"], casos: 300, acepta: { hoy_: 1, salen_: 10, se_sabe_licitacion: 10 }, medir: referenciaDePrecio },
   "obras-por-fuera": { pregunta: "¿Qué obras publicadas no deja entrar la aplicación, y por qué?", necesita: ["publicados"], casos: 1000, acepta: { se_descartan: 1 }, medir: obrasPorFuera },
   "informe-publicado": { pregunta: "¿A cuántas obras adjudicadas les encuentra la aplicación su evaluación?", necesita: ["evaluados"], casos: 500, acepta: { encuentra: 10, coincide: 10 }, medir: informePublicado },
   calendario: { pregunta: "¿Hay festivos que la aplicación cuente como días hábiles?", necesita: ["dias"], casos: 400, acepta: { habiles_vacios: 0, festivos_con_actividad: 0 }, medir: calendario },
@@ -277,4 +324,4 @@ const PRUEBAS = {
   cuentas: { pregunta: "¿Cuadran al peso el piso, los ítems y el precio de la oferta?", necesita: [], casos: 9000, acepta: { piso: 1, items: 1 }, medir: cuentas },
   experiencia: { pregunta: "¿La regla de experiencia del consorcio acierta siempre?", necesita: [], casos: 2900, acepta: { distintos: 0 }, medir: experiencia },
 };
-module.exports = { PRUEBAS, co };
+module.exports = { PRUEBAS, co, ofertasPorProceso, dia };

@@ -259,6 +259,19 @@
     return precioDentroDeTotal(total, { fraccion: fraccionIvaUtilidad(A, I, U, modo), variante }).precio;
   }
 
+  /* SU PRECIO MÍNIMO: el costo con administración, imprevistos y la utilidad mínima, más lo que le descuentan de las actas.
+     Es el piso de `lib/apu/piso_techo`, que la llama; vive aquí porque el detalle del navegador lo rehace al mover los
+     controles: con el del servidor, de cuando se abrió, prometía «le quedarían $16.685.767» de una oferta que se rechaza
+     (revisión de pantallas, 28-dic-2026). Lo que va a costo entra sin factor. Sin costo, o con descuentos del 100 %, null. */
+  function precioMinimo(entrada) {
+    const e = entrada || {}, CD = num(e.costo_directo), tau = num(e.descuentos_pct) ?? 0;
+    if (CD == null || CD <= 0 || tau >= 100) return null;
+    const A = num(e.administracion_pct) ?? 0, I = num(e.imprevistos_pct) ?? 0, U = num(e.utilidad_pct) ?? 0;
+    const crudo = num(e.costo_a_costo), aCosto = crudo != null && crudo > 0 && crudo <= CD ? crudo : 0;
+    const factor = e.modo === "compuesto" ? (1 + A / 100) * (1 + I / 100) * (1 + U / 100) : 1 + (A + I + U) / 100;
+    return red(red((CD - aCosto) * factor + aCosto) / (1 - tau / 100));
+  }
+
   function costoDirectoImplicito(precio, aPct, iPct, uPct, modo) {
     const V = num(precio);
     if (V == null || V <= 0) return null;
@@ -286,7 +299,7 @@
   }
 
   return {
-    desglose, costoDirectoImplicito, utilidadMinimaParaNoPerder, AIU_DEFECTO,
+    desglose, precioMinimo, costoDirectoImplicito, utilidadMinimaParaNoPerder, AIU_DEFECTO,
     IVA_TARIFA_PCT, casoIvaUtilidad, fraccionIvaUtilidad, ivaSobrePrecio, precioDentroDeTotal, precioSuyoDentroDe,
   };
 });
