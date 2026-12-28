@@ -21464,6 +21464,15 @@ async function main() {
       assert.deepStrictEqual([falta(deDiciembre), falta(queCruza), falta(deEnero)], [["capacidad"], ["capacidad"], []], "MUTACIÓN: con el salario de hoy, el mismo proceso se ofrecía con socio según el día en que se mirara");
       const alcanza = (smmlv) => RpSal.capacidadEnAlgunReparto({ dueno, socio, presupuestoCOP: w, crpc: 0.8 * w, smmlv });
       assert.deepStrictEqual([alcanza(S26), alcanza(S27)], [false, true], "y la función que recorre los repartos usa el que le pasan");
+      // el que cruza de año se publicó con el de 2026: su capacidad va con ese, aunque cierre con el de 2027
+      const conLaCapacidad = (extra) => RpSal.fronteraReparto({ dueno, socio, presupuestoCOP: w, crpc: 0.8 * w, salarios: Sal.salariosDelProceso(filaSal(extra)) });
+      assert.deepStrictEqual([deDiciembre, queCruza, deEnero].map((x) => conLaCapacidad(x).suya_maxima != null), [false, false, true], `MUTACIÓN: con el salario del cierre, el reparto daba por alcanzada una capacidad que no tienen → ${conLaCapacidad(queCruza).frase}`);
+      /* LA CAPACIDAD DE CADA REPARTO SE CALCULA UNA VEZ (28-dic-2026). Al juzgar con los dos salarios se hacía todo por partida doble y
+         la lista quedó más lenta justo en diciembre, cuando casi todo cierra en enero: la suite no alcanzó a terminar en GitHub */
+      const vecesQueSeMira = (hacer) => { let n = 0; const mira = (x) => new Proxy(x, { get: (o, k) => { if (k === "profesionales") n++; return o[k]; } }); hacer(mira(dueno), mira(socio)); return n; };
+      const enUna = vecesQueSeMira((a, b) => CapSal.crp({ integrantes: [{ perfil: a, perfilId: "helder", participacion: 0.5 }, { perfil: b, perfilId: "pics", participacion: 0.5 }] }, w, S26));
+      const repartosMedidos = (extra) => vecesQueSeMira((a, b) => RpSal.fronteraReparto({ dueno: a, socio: b, presupuestoCOP: w, crpc: 0.8 * w, crpcMinimo: 0.5 * w, salarios: Sal.salariosDelProceso(filaSal(extra)) })) / enUna;
+      assert.deepStrictEqual([queCruza, deEnero].map(repartosMedidos), [99, 99], "MUTACIÓN: eran 994 cuentas en el proceso que cruza de año y 268 en el que no");
       const anios = (x) => RpSal.reglaConLosDosAnios({ dueno, socio, tipoContrato: "Obra" }, Sal.presupuestoEnSalarios(x, sX));
       let e = null; for (let x = 1e9; x < 2e11 && e == null; x *= 1.01) if (anios(x).regla.estado === "sin_limite" && anios(x).exigente.estado === "imposible") e = Math.round(x);
       // con la mitad de anticipo y dos años de obra la capacidad no estorba: solo decide la experiencia
@@ -27473,6 +27482,19 @@ async function main() {
     return filas;
   }
 
+  /* LO QUE CORRE POR CADA FILA NO PIDE MÓDULOS (28-dic-2026, lib/diferida). Cuenta, mientras corre `hacer`, qué archivo pide cuál. Se
+     cuentan los pedidos y no las búsquedas en el disco: Node recuerda unos y otros no según quién los cargó primero, y el orden de
+     producción no es el de la suite. */
+  async function contandoPedidos(hacer) {
+    const { prototype } = require("module"), pedir = prototype.require, veces = new Map();
+    prototype.require = function (que) {
+      const k = `${path.relative(path.join(__dirname, ".."), this.filename || "")} → ${que}`;
+      veces.set(k, (veces.get(k) || 0) + 1);
+      return pedir.call(this, que);
+    };
+    try { return { hecho: await hacer(), veces }; } finally { prototype.require = pedir; }
+  }
+
   async function iteracion(n) {
     const t0 = Date.now();
     // el dataset trae el año vigente Y los dos anteriores: la full solo debe
@@ -30369,7 +30391,11 @@ async function main() {
       assert.deepStrictEqual(puenteGen.puertas.no_viable_por, ["Caja"], "el único motivo debe ser la caja");
       assert.strictEqual(puenteGen.puertas.p3_caja.financiacion_requerida, 500000000);
 
-      const puenteHel = (await todasLasOportunidades("perfil=helder&solo_viables=false")).find(ES_FIXTURE_CAJA);
+      const { hecho: deHelder, veces } = await contandoPedidos(() => { require("module"); return todasLasOportunidades("perfil=helder&solo_viables=false"); });
+      assert.ok(veces.get("tests/e2e.js → module") === 1 && deHelder.length > 400, `premisa: el contador cuenta y la lista es larga → ${deHelder.length}`);
+      // una vez por página está bien (son ocho); por fila serían miles
+      assert.deepStrictEqual([...veces].filter(([, k]) => k > deHelder.length / 10), [], "ninguna fila de la lista vuelve a pedir un módulo: lo que corre por fila lo pide con lib/diferida");
+      const puenteHel = deHelder.find(ES_FIXTURE_CAJA);
       assert.ok(puenteHel, "el fixture del puente no aparece para Helder");
       assert.strictEqual(puenteHel.puertas.p3_caja.pasa, true,
         "el MISMO proceso tiene que ser financiable para Helder: la puerta depende del perfil, no del proceso");
