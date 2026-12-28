@@ -35,7 +35,7 @@
    ============================================================================ */
 const fs = require("fs"), path = require("path");
 const M = require("./metricas.js"), D = require("./datos.js"), { ofertasPorProceso, dia, co } = require("./pruebas.js");
-const { dosPrecios, legible, MIN_PROCESOS } = require("../../lib/dos_precios_licitacion.js"), { hoyColombia } = require("../../lib/habiles.js");
+const { dosPrecios, dosCasos, legible, MIN_PROCESOS } = require("../../lib/dos_precios_licitacion.js"), { hoyColombia } = require("../../lib/habiles.js");
 const ARCHIVO = path.join(__dirname, "..", "..", "data", "dos_precios_licitacion.json");
 const VENTANA_DIAS = 182, VIEJA_DIAS = 30, ULTIMAS = 40;
 
@@ -54,8 +54,8 @@ function tablaAl(L, al, ventana = VENTANA_DIAS) {
   const pocas = V.filter((x) => x.n <= 2), muchas = V.filter((x) => x.n >= 3), centros = muchas.filter(conCentro), pagadas = pocas.filter(conPrecio), adjudicadas = muchas.filter(conPrecio), hastaCinco = muchas.filter((x) => x.n <= 5);
   return {
     formato: 1, modalidad: "licitacion", adjudicadas_desde: enDia(fin - ventana + 1), adjudicadas_hasta: enDia(fin), adjudicadas: V.length,
-    una_o_dos: { procesos: pocas.length, con_precio: pagadas.length, adjudicado_pct: cuartos(pagadas.map((x) => x.pct)) },
-    tres_o_mas: { procesos: muchas.length, con_centro: centros.length, entidades: entidades(centros), centro_pct: cuartos(centros.map((x) => x.centro)), con_precio: adjudicadas.length, adjudicado_pct: cuartos(adjudicadas.map((x) => x.pct)) },
+    una_o_dos: { procesos: pocas.length, con_una: pocas.filter((x) => x.n === 1).length, con_precio: pagadas.length, adjudicado_pct: cuartos(pagadas.map((x) => x.pct)) },
+    tres_o_mas: { procesos: muchas.length, con_centro: centros.length, entidades: entidades(centros), ofertas: cuartos(muchas.map((x) => x.n)), centro_pct: cuartos(centros.map((x) => x.centro)), con_precio: adjudicadas.length, adjudicado_pct: cuartos(adjudicadas.map((x) => x.pct)) },
     tres_a_cinco: { procesos: hastaCinco.length, con_precio: hastaCinco.filter(conPrecio).length, adjudicado_pct: cuartos(hastaCinco.filter(conPrecio).map((x) => x.pct)) },
   };
 }
@@ -73,8 +73,18 @@ function contraLaPuesta(L, desde, hasta) {
   const puesta = puestaEl(L);
   return L.filter((x) => x.m === "licitacion" && x.n >= 1 && x.rec >= desde && x.rec < hasta).map((x) => {
     const pocas = x.n <= 2, p = dosPrecios({ modalidad: x.modalidad, tipo_trabajo: x.tipo, presupuesto_oficial: x.pb }, { tabla: puesta(x.rec) });
-    return { id: x.id, e: x.e, pocas, real: pocas ? x.pct : x.centro, dice: p ? (pocas ? p.pocas : p.muchas).pct : null };
+    return { id: x.id, e: x.e, n: x.n, casos: dosCasos({ modalidad: x.modalidad, tipo_trabajo: x.tipo }, { tabla: puesta(x.rec) }), pocas, real: pocas ? x.pct : x.centro, dice: p ? (pocas ? p.pocas : p.muchas).pct : null };
   });
+}
+
+/* Lo que «Probabilidad de ganar» habría dicho en cada una (los dos casos) contra las ofertas que llegaron. `en_el_rango` debe
+   andar por la mitad: «suelen ser entre» son los cuartiles. */
+function loQueLlego(T) {
+  const C = T.filter((f) => f.casos), B = C.filter((f) => !f.pocas); if (!B.length) return null;
+  const cien = (k, de) => Math.round((1000 * k) / de) / 10;
+  return { procesos: C.length, pocas_dijo: r2(M.media(C.map((f) => f.casos.de_cada_100_pocas))), pocas_paso: cien(C.length - B.length, C.length),
+    en_el_rango: cien(B.filter((f) => f.n >= f.casos.desde && f.n <= f.casos.hasta).length, B.length),
+    una_de_cada_dijo: r2(M.media(B.map((f) => f.casos.una_de_cada))), una_de_cada_paso: r2(M.mediana(B.map((f) => f.n))) };
 }
 
 /* LA PRUEBA que va con la tabla: las que cerraron en el año del corte y ya se adjudicaron (las que siguen sin adjudicar no se bajan);
@@ -82,8 +92,8 @@ function contraLaPuesta(L, desde, hasta) {
 function prueba(L, al) {
   const lado = (T) => { const C = T.filter((f) => f.real != null && f.dice != null), d = C.map((f) => Math.abs(f.dice - f.real)); return { procesos: C.length, de: T.length, entidades: entidades(C), error_tipico: r2(M.mediana(d)), error_medio: r2(M.media(d)), nueve_de_diez: r2(M.cuantil(d, 0.9)) }; };
   for (const y of [anioDe(al), anioDe(al) - 1]) {
-    const T = contraLaPuesta(L, dia(`${y}-01-01`), dia(`${y + 1}-01-01`)), tres_o_mas = lado(T.filter((f) => !f.pocas)), una_o_dos = lado(T.filter((f) => f.pocas));
-    if (tres_o_mas.procesos >= MIN_PROCESOS && una_o_dos.procesos >= MIN_PROCESOS) return { anio: y, como: `cada licitación que cerró en ${y} y ya se adjudicó, contra la tabla que habría estado puesta al empezar el trimestre en que cerró. «de» son todas esas, se hayan podido comparar o no`, tres_o_mas, una_o_dos };
+    const T = contraLaPuesta(L, dia(`${y}-01-01`), dia(`${y + 1}-01-01`)), tres_o_mas = lado(T.filter((f) => !f.pocas)), una_o_dos = lado(T.filter((f) => f.pocas)), llegan = loQueLlego(T);
+    if (tres_o_mas.procesos >= MIN_PROCESOS && una_o_dos.procesos >= MIN_PROCESOS) return { anio: y, como: `cada licitación que cerró en ${y} y ya se adjudicó, contra la tabla que habría estado puesta al empezar el trimestre en que cerró. «de» son todas esas, se hayan podido comparar o no`, tres_o_mas, una_o_dos, ...(llegan ? { llegan } : {}) };
   }
   return null;
 }
@@ -106,6 +116,7 @@ function porQueNo(t, L, { hoy, hay = null } = {}) {
   // una sola fecha mal digitada corre la ventana entera, y la pantalla diría «adjudicadas entre … y» un día que no ha llegado
   if (t.adjudicadas_hasta > hoy) return `trae una adjudicación con fecha del ${t.adjudicadas_hasta}, que todavía no llega: en SECOP II quedó mal digitada. Vuelva a correrlo con --hasta ${hoy}, que la deja por fuera`;
   if (!legible(t)) { const a = t.una_o_dos.con_precio, b = t.tres_o_mas.con_centro; return Math.min(a, b) < MIN_PROCESOS ? `hay pocos casos (con una o dos ofertas, ${a}; con tres o más, ${b}) y hacen falta ${MIN_PROCESOS} de cada uno. Siga con la tabla que hay y vuelva a intentarlo en un mes` : "la aplicación no la aceptaría (lib/dos_precios_licitacion.js · legible)"; }
+  if (!dosCasos({ modalidad: "Licitación pública Obra Publica" }, { tabla: t })) return "no dice cuántas ofertas llegan, y la opción de ganar volvería al porcentaje de antes (lib/dos_precios_licitacion.js · casosDe)";
   // sin el tipo, una interventoría se contaría como probada; el nombre viene con las ofertas y «historico» trae la descripción
   // (una suelta que falte en «historico», bajado otro día, no la frena: `enTexto` dice cuántas)
   const delAnio = t.prueba ? contables(L).filter((x) => anioDe(x.rec) === t.prueba.anio) : [];
@@ -132,14 +143,16 @@ function enTexto(t, L) {
   const T = L.filter((x) => x.m === "licitacion"), sinN = T.filter((x) => !(x.n >= 1)).length, sinDia = T.filter((x) => x.n >= 1 && x.sale == null).length, sinTipo = p ? contables(L).filter((x) => x.tipo == null && anioDe(x.rec) === p.anio).length : 0;
   return [`${t.adjudicadas} licitaciones de obra adjudicadas entre el ${t.adjudicadas_desde} y el ${t.adjudicadas_hasta} (${t.fuente})`,
     `  con tres o más ofertas: ${b.procesos}. El centro de las ofertas, ${tres(b.centro_pct)}, en las ${b.con_centro} que publicaron tres o más entre el 70 y el 100 % del presupuesto, de ${b.entidades} entidades. Lo adjudicado, ${tres(b.adjudicado_pct)}, en ${b.con_precio}`,
+    `  Cuando llegan tres o más, son ${co(b.ofertas.p50, 1)} en el caso típico [la mitad central, de ${co(b.ofertas.p25, 1)} a ${co(b.ofertas.p75, 1)}]`,
     `  con una o dos: ${a.procesos}, ${cien(a)} de cada 100. Lo adjudicado, ${tres(a.adjudicado_pct)}, en ${a.con_precio}`,
     `  con tres a cinco: ${z.procesos}, ${cien(z)} de cada 100. Lo adjudicado, ${tres(z.adjudicado_pct)}, en ${z.con_precio}. Es un hecho que se dice al lado, no un tercer precio`,
-    ...(p ? [`Probada con las que cerraron en ${p.anio} y ya se adjudicaron, cada una contra la tabla que estaba puesta al empezar su trimestre:`, lado("tres o más", p.tres_o_mas), lado("una o dos", p.una_o_dos)] : []),
+    ...(p ? [`Probada con las que cerraron en ${p.anio} y ya se adjudicaron, cada una contra la tabla que estaba puesta al empezar su trimestre:`, lado("tres o más", p.tres_o_mas), lado("una o dos", p.una_o_dos),
+      ...(p.llegan ? [`  cuántas llegan, en ${p.llegan.procesos}: una o dos, dijo ${co(p.llegan.pocas_dijo, 1)} de cada 100 y pasó ${co(p.llegan.pocas_paso, 1)}. Con tres o más, dentro del rango cayeron ${co(p.llegan.en_el_rango, 1)} de cada 100 (debe andar por la mitad); dijo 1 de cada ${co(p.llegan.una_de_cada_dijo, 1)} y fue 1 de cada ${co(p.llegan.una_de_cada_paso, 1)}`] : [])] : []),
     `De las ${T.length} licitaciones bajadas (desde 2020) no se cuentan ${sinN} sin el número de ofertas y ${sinDia} sin el día de la adjudicación.`,
     ...(sinTipo ? [`De ${sinTipo} de las que cerraron en ${p.anio} no se sabe el tipo de trabajo (no salen en «historico», o no está en la carpeta): las de interventoría se contaron como probadas, y a esas la pantalla no les da los dos precios.`] : [])].join("\n");
 }
 
-module.exports = { trimestre, tablaAl, puestaEl, contraLaPuesta, prueba, armar, porQueNo, cambio, enTexto };
+module.exports = { trimestre, tablaAl, puestaEl, contraLaPuesta, loQueLlego, prueba, armar, porQueNo, cambio, enTexto };
 
 if (require.main === module) try {
   const a = process.argv.slice(2), marca = (n) => { const i = a.indexOf(n); if (i < 0) return false; a.splice(i, 1); return true; }, opcion = (n) => { const i = a.indexOf(n); return i < 0 ? null : a.splice(i, 2)[1] || ""; };
