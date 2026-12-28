@@ -304,11 +304,16 @@
   function cajasPisoTecho(pt, K) {
     const cf = (pt && pt.cifras) || {};
     const piso = pesosExactos(cf.piso_rentable, K), techo = pesosExactos(cf.techo_competitivo, K);
-    return `<div class="exp-precio-cajas">
+    /* EN LICITACIÓN, DOS PRECIOS (28-dic-2026): según lleguen tres o más ofertas, o una o dos. Textos y cifras son los del
+       panel de Precios (lib/dos_precios_licitacion); en las demás modalidades `dos_precios` es null y todo sigue igual */
+    const dos = (pt && pt.dos_precios) || null;
+    const cajaDe = (x) => `<div class="exp-precio-caja"><span class="exp-precio-rotulo">${esc(x.rotulo)}</span><b class="num">${cifraPartible(pesosExactos(x.precio, K) || "Sin referencia")}</b>
+        <span class="exp-seccion-nota">${esc(x.nota || "")}</span></div>`;
+    return `<div class="exp-precio-cajas${dos ? " exp-precio-dos" : ""}">
       <div class="exp-precio-caja"><span class="exp-precio-rotulo">Su precio mínimo para no perder plata</span><b class="num">${piso ? cifraPartible(piso) : "Sin calcular"}</b>
         ${cf.piso_es_cota_inferior ? `<span class="exp-seccion-nota">Cota inferior: cargue las deducciones de acta en Ajustes de Precios</span>` : ""}</div>
-      <div class="exp-precio-caja"><span class="exp-precio-rotulo">${pt && pt.techo_es_referencia ? "El precio al que se suele adjudicar aquí" : "El precio al que probablemente se gana"}</span><b class="num">${techo ? cifraPartible(techo) : "Sin referencia"}</b>
-        ${techo ? "" : `<span class="exp-seccion-nota">${cf.baja_motivo === "no_se_leyo" ? "No se pudo consultar esta vez" : "No hay historial suficiente para estimarlo"}</span>`}</div>
+      ${dos ? cajaDe(dos.muchas) + cajaDe(dos.pocas) : `<div class="exp-precio-caja"><span class="exp-precio-rotulo">${pt && pt.techo_es_referencia ? "El precio al que se suele adjudicar aquí" : "El precio al que probablemente se gana"}</span><b class="num">${techo ? cifraPartible(techo) : "Sin referencia"}</b>
+        ${techo ? "" : `<span class="exp-seccion-nota">${cf.baja_motivo === "no_se_leyo" ? "No se pudo consultar esta vez" : "No hay historial suficiente para estimarlo"}</span>`}</div>`}
     </div>`;
   }
   /* En «Resumen»: la respuesta corta a «¿a cuánto ofertar?» */
@@ -351,7 +356,7 @@
     return `<section class="exp-seccion">${titulo}
       <p class="exp-seccion-nota">Sale del análisis de precios que guardó en Precios${guardado ? ` el ${esc(guardado)}` : ""}. Si lo cambió y no lo guardó, aquí no se ve el cambio.</p>
       ${pt.aplicable === false ? `<p class="exp-precio-frase">${esc(pt.veredicto || "No se pudo armar el resultado con lo guardado.")}</p>`
-        : `<ul class="exp-precio-filas">${filas.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>${cajasPisoTecho(pt, K)}${veredictoPrecio(pt)}`}
+        : `<ul class="exp-precio-filas">${filas.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>${cajasPisoTecho(pt, K)}${pt.dos_precios ? [pt.dos_precios.cuantas, pt.dos_precios.nota].map((x) => `<p class="exp-seccion-nota">${esc(x)}</p>`).join("") : ""}${veredictoPrecio(pt)}`}
       ${Array.isArray(pt.supuestos) && pt.supuestos.length ? `<details class="exp-precio-supuestos"><summary>Qué se supuso</summary><ul>${pt.supuestos.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}
       ${botonesPrecio(p, pc)}
       <p class="exp-seccion-nota">La justificación de precio para la entidad se descarga en Precios, con su análisis abierto.</p>

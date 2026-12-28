@@ -22,7 +22,7 @@
   pliego.js                   Router del dominio PLIEGO (Fase 0 · consolidación a 6 funciones)
   procesos.js                 Router del dominio PROCESOS (Fase 0 · consolidación a 6 funciones)
 
-· lib/ — 125 módulos:
+· lib/ — 126 módulos:
   accesibilidad.js            Accesibilidad operativa de la zona de la obra
   adendas.js                  Vigía de adendas · lo que el DATASET dice que cambió (Fase 5)
   almacen.js                  Esquema de claves Redis + compresión de chunks
@@ -69,6 +69,7 @@
   diff.js                     Vigía de adendas · texto del pliego (Fase 5 del plan v3)
   documentos_proceso.js       LOS DOCUMENTOS DE UN PROCESO, LEÍDOS SOLOS (3-sep-2026)
   docx.js                     El texto de un documento de Word (.docx), sin dependencias
+  dos_precios_licitacion.js   En licitación de obra, dos precios de referencia según cuántas ofertas lleguen
   ejecucion.js                Cómo EJECUTA sus contratos de obra una entidad (jbjy-vk9h)
   entregables.js              LO QUE EL PLIEGO PIDE ENTREGAR CON LA OFERTA, CON SU PÁGINA (3-nov-2026)
   entregar.js                 «LO QUE TIENE QUE ENTREGAR»: UNA SOLA LISTA POR PROCESO, ARMADA EN EL SERVIDOR (3-nov-2026)
@@ -252,17 +253,17 @@
   xlsx.js                     Escritor .xlsx (OOXML) propio, sin dependencias
   xlsx_lectura.js             Lector .xlsx / .csv propio, sin dependencias
 
-· MEMORIA · docs/MEMORIA.md — 497 secciones (63 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
-  L 22574  El fin del traslado del informe, calculado, en el calendario de Mis procesos; y el pliego l…
-  L 22583  Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrot…
-  L 22604  El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invi…
-  L 22636  El número de invitados en Precios, el índice de archivos entero y tres arreglos de la audit…
-  L 22668  Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026)
-  L 22682  La más baja, «Sus ofertas» y la línea «Comprobado» (28-dic-2026)
-  L 22697  El salario mínimo tiene año: una sola tabla y, a cada proceso, el que le toca (27-dic-2026)
-  L 22712  SECOP II reparte los archivos por año en varios conjuntos, y la aplicación solo miraba el ú…
-  L 22731  Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-20…
-  L 22756  Chrome del dueño, el conector de Vercel y el lector que SECOP II deja sin documentos (28-di…
+· MEMORIA · docs/MEMORIA.md — 498 secciones (65 con marcador de superación; el índice entero, derivado: docs/MEMORIA_INDICE.md). Las 10 más nuevas:
+  L 22588  Sus ofertas sin NIT ni código, por el nombre exacto de su consorcio; la causa de sus derrot…
+  L 22609  El plan de precio: dónde se puede decir un precio casi exacto y dónde no, el número de invi…
+  L 22641  El número de invitados en Precios, el índice de archivos entero y tres arreglos de la audit…
+  L 22673  Lo que no se buscó ni se midió no se presenta como resultado (27-dic-2026)
+  L 22687  La más baja, «Sus ofertas» y la línea «Comprobado» (28-dic-2026)
+  L 22702  El salario mínimo tiene año: una sola tabla y, a cada proceso, el que le toca (27-dic-2026)
+  L 22717  SECOP II reparte los archivos por año en varios conjuntos, y la aplicación solo miraba el ú…
+  L 22736  Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-20…
+  L 22761  Chrome del dueño, el conector de Vercel y el lector que SECOP II deja sin documentos (28-di…
+  L 22773  En licitación, dos precios según cuántas ofertas lleguen, y no uno (28-dic-2026)
 
 · DOCUMENTOS docs/ — 80 (y 3 en docs/archivo/, superados: `--archivo` los lista):
   ACCESIBILIDAD.md                        Accesibilidad de la zona · metodología (ago 2026)

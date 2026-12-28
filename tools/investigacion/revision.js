@@ -19,9 +19,11 @@ const { SOCRATA } = require("./datos.js"), { mediciones, PRUEBAS } = require("./
 const PROCESOS = "p6dx-8zbt", DIAS_SIN_CARGA = 30, DIAS_DE_UNA_MEDIDA = 180;
 
 /* LO QUE SE VENCE. `mirar` es el día en que hay que volver a mirarlo, no el día en que deja de servir. Al atenderlo se
-   cambia la fecha aquí, en el mismo commit; si todavía no ha salido lo nuevo, se corre un mes. */
+   cambia la fecha aquí, en el mismo commit; si todavía no ha salido lo nuevo, se corre un mes.
+   Lo que trae su propia fecha no va en esta lista: el salario, los insumos y los dos precios de licitación se leen en `porVencer`. */
 const VENCE = [
   { que: "cuántas evaluaciones completas hay para decidir si se da un porcentaje de ganar según el precio", donde: "docs/MEMORIA.md, la regla del 28-oct-2026", mirar: "2026-12-15", como: "Se decide el 31-ene-2027 con 200 procesos de 2026 por modalidad; la parada del 15-dic-2026 no quedó anotada. El número está en Precios («Evaluaciones leídas para saber quién cumplió los requisitos») y no crece si nadie lee documentos: mire si la tarea programada que los lee está encendida" },
+  { que: "si los dos precios de licitación siguen acertando a un mes de publicados", donde: "la bitácora, s36", mirar: "2027-01-27", como: "En una carpeta nueva fuera del repositorio: node tools/investigacion/datos.js <carpeta> historico ofertas (cerca de media hora) y node tools/investigacion/medir.js <carpeta> referencia-de-precio --guardar. Solo entran las que cerraron hasta 60 días antes; las primeras de 2027 se ven al renovar la tabla" },
   { que: "umbral de mipyme, el piso de la capacidad de organización", donde: "lib/perfiles.js · UMBRAL_MIPYME_COP", mirar: "2027-01-12", como: "Colombia Compra lo fija por año («Umbrales»); el de 2026 lo anunció el 24-mar-2026" },
   { que: "ley de garantías de las elecciones territoriales de 2027", donde: "lib/dictamen.js · CONTEXTO_PUBLICO, ventana «estimada»", mirar: "2027-05-15", como: "buscar la circular de Colombia Compra con las fechas y poner la fuente" },
   { que: "documento tipo de licitación de transporte y guía de capacidad residual que cita el código", donde: "lib/capacidad.js y lib/salario_minimo.js", mirar: "2027-06-24", como: "leídos el 26-dic-2026 (versión 4, Resolución 465 de 2024; CCE-EICP-GI-22): confirmar que siguen vigentes" },
@@ -29,11 +31,22 @@ const VENCE = [
 ];
 const dias = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 
-function porVencer({ hoy = hoyColombia(), TABLA = require("../../lib/salario_minimo.js").TABLA, filas = VENCE, base = JSON.parse(fs.readFileSync(path.join(RAIZ, "data/apu_catalogo.json"), "utf8"))._meta.base_precios } = {}) {
+/* LOS DOS PRECIOS DE LICITACIÓN se renuevan a los tres meses del día en que se hizo la tabla (`generado`): lo que se ofrece va
+   bajando y una tabla vieja se queda arriba. Ilegible o sin fecha se dice siempre: sin ella, la pantalla vuelve a la cifra única. */
+const MESES_DE_LOS_PRECIOS = 3;
+const ORDEN_DE_LOS_PRECIOS = "En una carpeta nueva fuera del repositorio: node tools/investigacion/datos.js <carpeta> ofertas historico (cerca de media hora) y node tools/investigacion/dos_precios.js <carpeta> --data, que dice cuánto cambiaron y no escribe si le faltan datos. Después la suite (node tests/e2e.js), y cuéntele al dueño cuánto cambiaron";
+function losDosPrecios(t, hoy) {
+  const q = "los dos precios de licitación"; if (!t || !tablero.esDia(t.generado)) return { toca: true, dice: `${q}: data/dos_precios_licitacion.json falta, no se puede leer o no dice de qué día es. ${ORDEN_DE_LOS_PRECIOS}` };
+  const d = new Date(`${t.generado}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + MESES_DE_LOS_PRECIOS); const cuando = d.toISOString().slice(0, 10), toca = hoy >= cuando;
+  return { toca, dice: toca ? `${q}: la tabla es del ${t.generado} y toca renovarla cada ${MESES_DE_LOS_PRECIOS} meses. ${ORDEN_DE_LOS_PRECIOS}` : `${q}: la tabla es del ${t.generado} y se renueva el ${cuando}` };
+}
+
+function porVencer({ hoy = hoyColombia(), TABLA = require("../../lib/salario_minimo.js").TABLA, filas = VENCE, base = JSON.parse(fs.readFileSync(path.join(RAIZ, "data/apu_catalogo.json"), "utf8"))._meta.base_precios, precios = require("../../lib/dos_precios_licitacion.js").tabla() } = {}) {
   const y = Number(hoy.slice(0, 4)), falta = !TABLA[y] ? y : hoy.slice(5) >= "12-26" && !TABLA[y + 1] ? y + 1 : null, mal = [], bien = [];
   (falta ? mal : bien).push(falta ? `salario mínimo de ${falta}: falta su fila en lib/salario_minimo.js, con el decreto del salario y el del auxilio leídos en la fuente` : `salario mínimo: hasta ${Math.max(...Object.keys(TABLA))} está en la tabla`);
   const meses = (y - Number(base.slice(0, 4))) * 12 + Number(hoy.slice(5, 7)) - Number(base.slice(5, 7));
   (meses > 6 ? mal : bien).push(`precios de los insumos: base ${base}, ${meses} meses${meses > 6 ? ". Toca actualizarlos (data/apu_catalogo.json)" : ""}`);
+  const dos = losDosPrecios(precios, hoy); (dos.toca ? mal : bien).push(dos.dice);
   for (const f of filas) (hoy >= f.mirar ? mal : bien).push(`${f.que}: ${hoy >= f.mirar ? `toca mirarlo (${f.donde}). ${f.como}` : `se mira el ${f.mirar}`}`);
   return { mal, bien };
 }

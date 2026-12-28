@@ -2665,6 +2665,8 @@
     #seg-expediente .exp-precio-suyo b { font-size: var(--tipo-5); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); }
     #seg-expediente .exp-precio-cajas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--esp-3); margin-top: var(--esp-4); }
     #seg-expediente .exp-precio-caja { display: flex; flex-direction: column; gap: 4px; padding: var(--esp-3) var(--esp-4); border-radius: 14px; background: var(--bg-inset); }
+    /* en licitación son tres cajas (28-dic-2026): su mínimo en la fila entera y los dos precios, uno al lado del otro */
+    #seg-expediente .exp-precio-dos .exp-precio-caja:first-child { grid-column: 1 / -1; }
     #seg-expediente .exp-precio-caja b { font-size: var(--tipo-4); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); }
     #seg-expediente .exp-precio-rotulo { font-size: var(--tipo-1); font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
     #seg-expediente .exp-precio-veredicto { margin-top: var(--esp-4); padding: var(--esp-3) var(--esp-4); border-radius: 14px; box-shadow: 0 0 0 1px var(--border); }
@@ -4932,6 +4934,8 @@
           Desde el 28 de octubre de 2026, en licitación y en menor cuantía la opción de ganar de cada proceso ya no se rebaja
           donde usted no puede bajar tanto como los que suelen ganar: medido en la base nacional de 2020 a 2026, el precio,
           por sí solo, apenas predice quién gana. Lo que ganaron las ofertas a su precio está en la pestaña Precios.
+          Desde el 28 de diciembre de 2026, en licitación de obra lo que le queda se cuenta con el centro de las ofertas cuando
+          llegan tres o más, contado en todo el país: por eso en la mayoría de esos procesos la cifra bajó.
         </p>
         <!-- «No es obra» (6-nov-2026): cuántos quitó usted, «Ver» y el «Deshacer» del último quitado -->
         <div id="aviso-no-obra" role="status" hidden></div>
@@ -5522,7 +5526,7 @@
           </dl>
 
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
-            <div class="rounded-2xl bg-gray-100 p-4">
+            <div id="pt-piso-caja" class="rounded-2xl bg-gray-100 p-4">
               <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Su precio mínimo para no perder plata</p>
               <p id="pt-piso" class="mt-1 text-2xl font-semibold tabular-nums">—</p>
               <p id="pt-piso-nota" class="text-xs text-gray-500"></p>
@@ -5532,7 +5536,15 @@
               <p id="pt-techo" class="mt-1 text-2xl font-semibold tabular-nums">—</p>
               <p id="pt-techo-nota" class="text-xs text-gray-500"></p>
             </div>
+            <!-- EN LICITACIÓN SON DOS PRECIOS (28-dic-2026): la caja de arriba pasa a ser la de tres o más ofertas y esta es la
+                 de una o dos. Nace oculta y vacía: solo la llena `dos_precios`, que en las demás modalidades viene en null. -->
+            <div id="pt-pocas-caja" class="hidden rounded-2xl bg-gray-100 p-4">
+              <p id="pt-pocas-rotulo" class="text-xs font-medium uppercase tracking-wide text-gray-500"></p>
+              <p id="pt-pocas" class="mt-1 text-2xl font-semibold tabular-nums"></p>
+              <p id="pt-pocas-nota" class="text-xs text-gray-500"></p>
+            </div>
           </div>
+          <p id="pt-dos-nota" class="mt-2 hidden whitespace-pre-line text-xs text-gray-500"></p>
 
           <!-- Dónde cae su precio entre las cifras de arriba: UNA escala, sin
                ninguna cifra nueva (las de la escala son las mismas del dl y de

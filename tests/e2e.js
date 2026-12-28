@@ -1610,6 +1610,36 @@ const SILENCIO = process.env.E2E_SILENCIO === "1";
 const BLOQUES = [];                       // censo de lo que el filtro conoce
 const { appEnVm } = require("./app_en_vm.js"); // la pantalla real en un vm: la usan varias unidades y el laboratorio
 
+/* LA JERGA QUE NO SE LEE EN PANTALLA: una sola lista, para index.html (iteraciones) y para lo que redacta el servidor en
+   licitación (unidad dos precios). Dos listas «iguales hoy» se separan a la primera palabra nueva */
+const JERGA_PANTALLA = [
+  [/\bUNSPSC\b/, "UNSPSC"], [/\bCRPC?\b/, "CRP/CRPC"], [/capacidad residual|K residual/i, "capacidad residual"], [/\btertil/i, "tertil"],
+  [/baja de mercado/i, "baja de mercado"], [/[ií]ndice de (?:baja|competencia)/i, "índice de baja/competencia"], [/habilitante/i, "habilitante"],
+  [/subsanable/i, "subsanable"], [/causal\s+O\b/i, "causal O"], [/\bSMMLV\b/, "SMMLV"], [/estado del procedimiento/i, "estado del procedimiento"],
+  [/\bpertinencia\b/i, "pertinencia"], [/\btier\b/i, "tier"], [/\bN\/A\b/, "N/A"], [/perfiles RUP/, "perfiles RUP"], [/Reconstruir índice/, "Reconstruir índice"],
+  [/Modo AIU/i, "Modo AIU"], [/Calcular APU|Exportar Excel/, "Calcular APU / Exportar Excel"], [/Códigos UNSPSC/i, "Códigos UNSPSC"], [/\bK\s*✓/, "K ✓"],
+  /* La pantalla donde se FIJA EL PRECIO hablaba en siglas del modelo
+     (5-sep-2026): «VEG» tres veces —el rótulo de la cifra, la columna de
+     las tres opciones y la frase que dice cuál decide— y «pp» en la
+     meseta. Ninguna de las dos se explica en ninguna pantalla, y la
+     primera es EXACTAMENTE la cifra con la que se fija un precio. */
+  [/\bVEG\b/, "VEG"], [/\bpp\b/, "pp (puntos porcentuales)"],
+  /* Y la manifestación de interés tenía TRES nombres a la vez: el rótulo
+     de la hoja de filtros («Manifestación de interés»), el tipo de aviso
+     de Mis procesos («Manifestar interés») y el del glosario, que es el
+     que manda («Avisar que le interesa»). */
+  [/Manifestaci[óo]n de inter[ée]s/, "Manifestación de interés (el rótulo sale del glosario)"],
+  /* La NOTACIÓN ESTADÍSTICA es jerga aunque parezca inocua (6-sep-2026,
+     M-DGF-01): «p25 3 % · p75 9 %» no lo lee nadie fuera del oficio, y
+     «Descuento típico del mercado» es el rótulo que el dueño ya rechazó
+     («¿de qué me sirve que me diga que la entidad adjudica el 95 % de su
+     presupuesto?», MEMORIA § «LA BAJA DE MERCADO SE DICE COMO INSTRUCCIÓN
+     DE PRECIO»): la cifra no mide una propiedad de la entidad, mide cuánto
+     descontó quien ganó. El hecho se cuenta: «La mitad de las adjudicaciones
+     bajan entre 3 % y 9 %», bajo «Cuánto se suele bajar del presupuesto». */
+  [/\bp(?:25|75)\b/, "p25/p75 (notación estadística)"], [/descuento t[íi]pico/i, "«descuento típico»"],
+];
+
 function corre(rotulo) {
   const va = !SOLO || rotulo.toLowerCase().includes(SOLO);
   BLOQUES.push({ rotulo, corrio: va });
@@ -2762,6 +2792,11 @@ async function main() {
         assert.ok(g && g.valor === null && g.precio_esperado === null && g.motivo === "no_se_leyo_baja" && g.frase.startsWith(bm.mensaje)
           && !(g.supuestos || []).some((x) => /No hay historial/.test(x)),
         `«${l.entidad}»: sin la baja no se presupone el presupuesto como precio de mercado (en precios el falso caro es el POSITIVO) → ${JSON.stringify({ valor: g && g.valor, precio: g && g.precio_esperado, motivo: g && g.motivo, sup: g && g.supuestos })}`);
+        /* 28-dic-2026: la misma fila publicada como licitación DE OBRA («Licitación pública Obra Publica») conserva su cifra: su precio sale de
+           la tabla de los dos precios y no de la baja de la entidad, que sigue en null (unidad dos precios en licitación) */
+        const deObraL = { modalidad: "Licitación pública Obra Publica", tipo_trabajo: "obra", presupuesto_oficial: l.cuantia_cop }, dosL = require("../lib/dos_precios_licitacion.js").dosPrecios(deObraL), gO = require("../lib/ganancia.js").gananciaDeProceso({ ...deObraL, baja: bm });
+        assert.ok(dosL && gO.precio_esperado === dosL.muchas.total && gO.origen_precio === "mercado" && gO.baja_aplicada_pct === null && gO.baja_procesos === null && !(gO.supuestos || []).some((x) => /No hay historial/.test(x)),
+          `«${l.entidad}», publicada como licitación de obra: el precio de tres o más ofertas, y la baja de la entidad en null → ${JSON.stringify({ precio: gO.precio_esperado, baja: gO.baja_aplicada_pct, sup: gO.supuestos })}`);
       }
       const dgB1 = await PD.desgloseDeProceso(rL, idL, { usarCache: true });
       assert.ok(dgB1.estado === 200 && dgB1.cuerpo.contexto.baja_mercado.motivo === "no_se_leyo" && /No se pudo consultar/.test(dgB1.cuerpo.aviso_baja || "")
@@ -22330,6 +22365,59 @@ async function main() {
       assert.ok(deLaBitacora >= 5, "los documentos citan la bitácora por su línea"); }
     for (const t of [habL, docL]) for (const m of t.matchAll(/datos\.js <carpeta> ([a-z ]+)/g)) for (const c of m[1].trim().split(/\s+/)) assert.ok(DT.CONJUNTOS[c], `las instrucciones mandan a bajar «${c}», que no está en el catálogo`);
     { const ejemplo = JSON.parse(/`(\{"id".+?\})`/.exec(habL)[1].replace("AAAA-MM-DD", "2026-12-27")); assert.deepStrictEqual(TB.validar({ T, ops, L: [...L, ejemplo] }), [], "la línea de ejemplo de la bitácora sirve tal como está"); for (const v of Object.keys(TB.VEREDICTOS)) assert.ok(habL.includes(`\`${v}\``), `la habilidad explica el veredicto «${v}»`); }
+    /* los dos precios de licitación (28-dic-2026): cómo se saca el centro, la tabla que se publica, su prueba y su aviso. Todo con datos inventados */
+    {
+      const DOS = require("../tools/investigacion/dos_precios.js"), { ofertasPorProceso: leeP, dia: diaP } = require("../tools/investigacion/pruebas.js");
+      const tmpP6 = fs.mkdtempSync(path.join(require("os").tmpdir(), "lab-")), guardaP = (d, f, x) => { fs.mkdirSync(path.join(tmpP6, "ofertas", d), { recursive: true }); fs.writeFileSync(path.join(tmpP6, "ofertas", d, f), JSON.stringify(x)); };
+      try {
+        const proc = (id, m, n) => ({ id_del_portafolio: id, modalidad_de_contratacion: m, precio_base: "100000000", valor_total_adjudicacion: "94000000", respuestas_al_procedimiento: String(n), fecha_de_recepcion_de: "2026-01-10T00:00:00.000", fecha_adjudicacion: "2026-02-10T00:00:00.000", nit_entidad: "1" });
+        const of = (id, quien, v) => ({ id_del_proceso_de_compra: id, nombre_proveedor: quien, valor_de_la_oferta: String(v) }), suyas = (id) => [of(id, "Firma Uno", 94e6), of(id, "Firma Dos", 95e6), of(id, "Firma Dos", 97e6), of(id, "Firma Tres", 92e6), of(id, "Firma Cuatro", 30e6), of(id, "CONFIDENCIAL", 71e6)];
+        guardaP("procesos", "obra_1.json", [proc("A", "Licitación pública Obra Publica", 4), proc("B", "Selección Abreviada de Menor Cuantía", 4), proc("C", "Licitación pública Obra Publica", 4)]);
+        guardaP("ofertas_wi7w-2nvm", "a.json", [...suyas("A"), ...suyas("B"), of("C", "Firma Uno", 94e6), of("C", "Firma Dos", 95e6), of("C", "Firma Cuatro", 30e6)]); guardaP("ofertas_bpan-xvj3", "b.json", [of("A", "FIRMA  ÚNO ", 94e6)]);
+        // el tipo de trabajo no viene con las ofertas: se lee, como en la lista, de la fila entera de la carpeta `historico`
+        fs.mkdirSync(path.join(tmpP6, "historico")); fs.writeFileSync(path.join(tmpP6, "historico", "2026-01-10.json"), JSON.stringify([{ id_del_portafolio: "A", nombre_del_procedimiento: "LP-003-2026", descripci_n_del_procedimiento: "Construcción de placa huella", tipo_de_contrato: "Obra" }, { id_del_portafolio: "C", nombre_del_procedimiento: "Interventoría a la construcción de la vía", tipo_de_contrato: "Interventoría" }]));
+        const leidos = new Map(leeP(tmpP6).map((x) => [x.id, x]));
+        assert.deepStrictEqual(["A", "C", "B"].map((id) => leidos.get(id).tipo), ["obra", "interventoria", null], "el tipo es el que la aplicación leería de ese proceso, o null: nunca «obra» escrito a mano");
+        assert.deepStrictEqual([leidos.get("A").centro, leidos.get("A").ofertas, leidos.get("A").conjuntos], [94, 3, ["bpan-xvj3", "wi7w-2nvm"]], "en licitación una oferta fuera de rango, o un oferente con dos valores, no bota el proceso: botándolo, la prueba miraba 529 de 702 y faltaban las que peor salen");
+        assert.deepStrictEqual([leidos.get("B").centro, leidos.get("C").centro], [null, null], "en menor cuantía manda la regla de lib/grupo_ofertas, y con menos de tres oferentes no hay centro");
+      } finally { fs.rmSync(tmpP6, { recursive: true, force: true }); }
+      const uno = (i, n, sale, v, x = {}) => ({ id: `proc${i}`, m: "licitacion", modalidad: "Licitación pública Obra Publica", e: `ent${i % 40}`, pb: 1e9, rec: diaP(sale) - 20, sale: diaP(sale), n, pct: v, centro: n >= 3 ? v : null, conjuntos: ["wi7w-2nvm"], ...x });
+      const lote = (i0, sale, centro, una, x = {}) => Array.from({ length: 240 }, (_, k) => (k % 2 ? uno(i0 + k, k % 4 === 1 ? 5 : 6, sale, centro, x) : uno(i0 + k, 1, sale, una))), LP = [...lote(0, "2026-02-10", 94, 99.9), ...lote(1000, "2026-05-10", 90, 99)];
+      const cifrasP = (t) => [t.adjudicadas_desde, t.adjudicadas_hasta, t.adjudicadas, t.tres_o_mas.centro_pct.p50, t.una_o_dos.adjudicado_pct.p50, t.tres_a_cinco.procesos];
+      assert.deepStrictEqual(cifrasP(DOS.tablaAl(LP, diaP("2026-03-31"))), ["2025-08-13", "2026-02-10", 240, 94, 99.9, 60], "la tabla se hace con lo adjudicado hasta ese día, en los 182 días que terminan en la última adjudicación");
+      assert.deepStrictEqual(cifrasP(DOS.tablaAl([...LP, uno(5000, null, "2026-05-01", 80), uno(5001, 5, "2026-05-01", 80, { sale: null }), uno(5002, 5, "2026-05-01", 80, { m: "abreviada" })], Infinity)), ["2025-11-10", "2026-05-10", 480, 92, 99.45, 120], "sin el número de ofertas, sin el día de la adjudicación o de otra modalidad no entra");
+      const dichos = DOS.contraLaPuesta(LP, diaP("2026-04-01"), diaP("2026-07-01"));
+      assert.ok(dichos.length === 240 && dichos.every((f) => f.dice === (f.pocas ? 99.9 : 94) && f.real === (f.pocas ? 99 : 90)), "cada proceso se compara con la tabla que estaba puesta al empezar su trimestre: la de después ya vio lo que pasó");
+      /* LA PRUEBA USA LA REGLA DE LA PANTALLA (28-dic-2026). Decía «obra» de todas, y así «probaba» licitaciones a las que la pantalla no les da los dos
+         precios. La que SECOP II no publica como de obra, y la de interventoría, no tiene con qué compararse: cuenta entre las que
+         cerraron («de») y no entre las comparadas. Una obra que por el nombre se lee «servicios» sí tiene */
+      const sinDosP = [uno(9100, 5, "2026-05-12", 99, { modalidad: "Licitación pública", tipo: "obra" }), uno(9101, 5, "2026-05-12", 99, { tipo: "interventoria" }), uno(9102, 1, "2026-05-12", 99, { tipo: "interventoria" })], porNombre = uno(9103, 5, "2026-05-12", 91, { tipo: "servicios" });
+      assert.deepStrictEqual(DOS.contraLaPuesta([...LP, ...sinDosP, porNombre], diaP("2026-04-01"), diaP("2026-07-01")).slice(-4).map((f) => [f.id, f.dice]), [["proc9100", null], ["proc9101", null], ["proc9102", null], ["proc9103", 94]], "la prueba le pregunta a la regla de la pantalla, con la modalidad y el tipo de cada proceso");
+      { const con = DOS.prueba([...LP, ...sinDosP], diaP("2026-05-12")), sin = DOS.prueba(LP, diaP("2026-05-10")), mas = (k) => ["procesos", "de"].map((c) => con[k][c] - sin[k][c]);
+        assert.deepStrictEqual([mas("tres_o_mas"), mas("una_o_dos")], [[0, 2], [0, 1]], "las que la pantalla no cubre cuentan en «de» y no en «procesos»: no se dan por probadas, y no se esconden"); }
+      const enOctubre = (mas) => DOS.contraLaPuesta([...lote(0, "2026-02-10", 94, 99.9), ...mas, uno(9000, 5, "2026-11-20", 91)], diaP("2026-10-01"), diaP("2027-01-01")).map((f) => f.dice);
+      assert.deepStrictEqual([enOctubre([uno(8000, 5, "2026-08-20", 91)]), enOctubre(lote(7000, "2026-08-20", 90, 99, { pct: 92 })), enOctubre(lote(7000, "2026-08-20", 90, 99))], [[94], [90], [90]], "sin casos para renovarla sigue puesta la del trimestre anterior; que lo adjudicado se separe del centro (92 contra 90) no la frena");
+      const hoyP = "2026-05-21", hecha = DOS.armar(LP, { al: diaP("2026-05-10"), recibo: { bajado: ["2026-05-20"] }, hoy: hoyP }), no = (t, x = {}, L = LP) => DOS.porQueNo(t, L.map((y) => ({ ...y, tipo: y.tipo ?? "obra" })), { hoy: hoyP, ...x }) || "", lejosP = (p50) => no({ ...hecha, tres_o_mas: { ...hecha.tres_o_mas, adjudicado_pct: { p50 } } });
+      assert.ok(no(hecha) === "" && hecha.generado === hoyP && !/proc\d|ent\d/.test(JSON.stringify(hecha)), "se puede publicar, y no nombra ni un proceso ni una entidad");
+      assert.deepStrictEqual([hecha.prueba.anio, hecha.prueba.tres_o_mas.procesos, hecha.prueba.tres_o_mas.de, hecha.prueba.tres_o_mas.error_tipico], [2026, 120, 240, 4], "la prueba dice con cuántas se comparó y cuántas cerraron: callar las que faltan es ponerse la nota sola");
+      /* lo que el guion deja escrito en el archivo y le dice a quien lo corre: «de» son las que cerraron Y YA SE ADJUDICARON. Y si de alguna de ese
+         año no se sabe el tipo de trabajo, lo avisa: una interventoría de la que no se tiene el objeto pasaría por probada */
+      const dicho = (L) => DOS.enTexto(hecha, L), sinTipo = (L) => (/\nDe (\d+) de las que cerraron en 2026 no se sabe el tipo de trabajo/.exec(dicho(L)) || [])[1] || null, conTipoP = LP.map((x) => ({ ...x, tipo: "obra" }));
+      assert.ok(/que cerró en 2026 y ya se adjudicó/.test(hecha.prueba.como) && dicho(LP).includes("tres o más: 120 de las 240 que cerraron y ya se adjudicaron, "), `de las que cerraron y siguen sin adjudicar no se sabe nada, y así se dice → «${hecha.prueba.como}» · «${dicho(LP)}»`);
+      assert.deepStrictEqual([sinTipo(LP), sinTipo(conTipoP), sinTipo([...conTipoP, uno(9300, 5, "2026-05-01", 90), uno(9301, 5, "2025-06-01", 90), uno(9302, 5, "2026-05-01", 90, { m: "abreviada" })])], ["480", null, "1"], "sin el tipo de trabajo lo dice, con cuántas: solo licitaciones, y solo las del año de la prueba");
+      const frena = (k) => DOS.porQueNo(hecha, LP.map((x, i) => ({ ...x, tipo: i < k ? null : "obra" })), { hoy: hoyP });
+      assert.ok(/no se sabe el tipo de trabajo de muchas.*historico/.test(frena(LP.length) || "") && frena(1) === null, `y si faltan muchas no se escribe la tabla; por una suelta, sí → «${frena(LP.length)}» · «${frena(1)}»`);
+      assert.ok(/pocos casos/.test(no({ ...hecha, una_o_dos: { ...hecha.una_o_dos, con_precio: 99 } })) && /hace \d+ días/.test(no(hecha, { hoy: "2026-06-20" })) && /la que hay llega/.test(no(hecha, { hay: { adjudicadas_hasta: "2026-05-11" } })) && /solo 0 traen las ofertas/.test(no(hecha, {}, LP.map((x) => (x.sale > diaP("2026-03-01") ? { ...x, centro: null } : x)))), "con pocos casos, vieja, más atrasada que la que hay o sin las ofertas de lo último que cerró, no se publica");
+      assert.strictEqual(no(hecha, {}, [...LP, ...Array.from({ length: 40 }, (_, k) => uno(6000 + k, 5, "2026-05-15", 90, { sale: null, centro: null }))]), "", "la que cerró y todavía no dice qué día se adjudicó no cuenta entre las últimas: aún no tiene por qué traer sus ofertas");
+      assert.ok([93.01, 90, 80, null].every((p50) => lejosP(p50) === ""), "la pantalla dice «el centro de las ofertas», nunca que a ese precio se adjudique: que lo adjudicado se aleje del centro (92) no impide publicarla");
+      assert.ok(/la aplicación no la aceptaría/.test(no({ ...hecha, una_o_dos: { ...hecha.una_o_dos, adjudicado_pct: { ...hecha.una_o_dos.adjudicado_pct, p50: 98.9 } } })), "y una que la aplicación no leería («casi por el presupuesto» dejaría de ser cierto) no se escribe");
+      /* una sola adjudicación con la fecha mal digitada corría la ventana entera, y pasaba: su atraso salía negativo. La del mismo día sí vale */
+      { const malP = [...LP, uno(9200, 5, "2026-12-31", 90)], corrida = DOS.armar(malP, { al: diaP("2026-12-31"), recibo: { bajado: ["2026-05-20"] }, hoy: hoyP });
+        assert.ok(corrida.adjudicadas_hasta === "2026-12-31" && /fecha del 2026-12-31, que todavía no llega/.test(no(corrida, {}, malP)) && no(corrida, {}, malP).includes(`--hasta ${hoyP}`), `con una fecha futura no se publica, y dice cómo dejarla por fuera → «${no(corrida, {}, malP)}»`);
+        assert.ok(/2026-05-22, que todavía no llega/.test(no({ ...hecha, adjudicadas_hasta: "2026-05-22" })) && no({ ...hecha, adjudicadas_hasta: hoyP }) === "", "ni con una de mañana; con una de hoy, sí"); }
+      const tocaP = (hoy, precios) => RV.porVencer({ hoy, base: hoy.slice(0, 7), filas: [], precios }).mal.some((x) => /dos precios de licitación/.test(x) && /datos\.js <carpeta> ofertas/.test(x) && /dos_precios\.js <carpeta> --data/.test(x));
+      assert.deepStrictEqual([tocaP("2027-03-27", { generado: "2026-12-28" }), tocaP("2027-03-28", { generado: "2026-12-28" }), tocaP("2027-01-01", null), tocaP("2027-01-01", { generado: "2026-02-31" })], [false, true, true, true], "la tabla se pide a los tres meses de hecha, con la orden; ilegible o sin fecha, siempre");
+    }
     console.log(`· unidad laboratorio de investigación: ${T.herramientas.length} herramientas y ${ops.length} operaciones con dueño, ${L.length} experimentos anotados · los rangos se calculan por entidad y lo que no supera el ruido no se adopta · ningún NIT sale en una consulta · lo que se vence y lo que datos.gov.co mueve se avisa · la capacidad da lo mismo que la guía oficial · ${citadas} órdenes citadas, todas existen`);
   }
 
@@ -43304,6 +43392,20 @@ async function main() {
               assert.ok(/precio al que se suele adjudicar/.test(escLic) && !/suele ganarse/.test(escLic), "licitación: la escala tampoco dice «suele ganarse»");
               pintarEsc(ptRegR);
               assert.ok(/precio al que suele ganarse/.test(cajasEsc["pt-escala-dibujo"].innerHTML), "régimen especial: la escala de antes");
+              /* 28-dic-2026: en licitación DE OBRA el techo dejó de ser uno y son DOS precios, según cuántas ofertas lleguen. Lo de arriba
+                 sigue valiendo en una que SECOP II no publica como de obra (ptLicR es «Licitación pública» a secas). El orden es a propósito:
+                 al volver a un proceso de un solo precio, la caja de una o dos ofertas tiene que irse, y vacía */
+              {
+                const ptObraR = ptMod.pisoTecho({ ...entradaPT, modalidad: "Licitación pública Obra Publica", tipo_trabajo: "obra" }), dosR = ptObraR.dos_precios;
+                pintarPT({ piso_techo: ptObraR });
+                assert.ok(cajasPT["pt-techo-rotulo"].textContent === dosR.muchas.rotulo && cajasPT["pt-pocas-rotulo"].textContent === dosR.pocas.rotulo && !cajasPT["pt-pocas-caja"].cls.has("hidden"),
+                  `licitación de obra: los dos precios, cada uno con su rótulo → «${cajasPT["pt-techo-rotulo"].textContent}» · «${cajasPT["pt-pocas-rotulo"].textContent}»`);
+                pintarPT({ piso_techo: ptLicR });
+                assert.ok(cajasPT["pt-techo-rotulo"].textContent === "El precio al que se suele adjudicar aquí" && cajasPT["pt-pocas-caja"].cls.has("hidden") && cajasPT["pt-pocas"].textContent === "", "después, una que no se publica como de obra: ni rastro del segundo precio");
+                pintarEsc(ptObraR);
+                const escObra = cajasEsc["pt-escala-dibujo"].innerHTML;
+                assert.ok([dosR.muchas, dosR.pocas].every((x) => escObra.includes(`>${x.corto}</text>`)) && !/suele ganarse|suele adjudicar<\/text>/.test(escObra), "licitación de obra: la escala marca los dos precios, y tampoco dice «suele ganarse»");
+              }
               /* LA LECTURA FALLIDA NO ES «NO HAY» (24-sep-2026): con los registros REALES de lectura fallida
                  (lib/indice_baja.SIN_LECTURA_BAJA y lib/indice_competencia.SIN_LECTURA) las tres notas lo dicen */
               {
@@ -43490,6 +43592,18 @@ async function main() {
         "dos fórmulas del techo (piso_techo y ajuste_competitivo) no pueden dar dos números");
       assert.strictEqual(pt.cifras.adjudicacion_esperada, cp.ajuste_competitivo.total_sugerido,
         "ni dos totales adjudicados");
+      /* 28-dic-2026: la misma identidad en LICITACIÓN DE OBRA, donde los dos salen de la tabla de los dos precios. También para una entidad que
+         no está en ningún índice, que antes se quedaba sin techo y sin ajuste; la baja publicada sigue siendo la suya, o null */
+      for (const quien of [{}, { entidad: "ALCALDÍA QUE NO EXISTE EN NINGÚN ÍNDICE", entidad_nit: "" }]) {
+        const { cuerpo: cL } = await invocar(apuPT, "/api/apu/rentabilidad", CAB_TOKEN, { metodo: "POST", body: cuerpoPT({ cuantia: 1500000000, modalidad: "Licitación pública Obra Publica", tipo_trabajo: "obra", ...quien }) });
+        const ptL = cL.piso_techo, aL = cL.ajuste_competitivo, cualL = quien.entidad ? "sin historial" : "con historial";
+        assert.ok(aL.aplicable === true && ptL.dos_precios && aL.dos_precios && ptL.cifras.techo_competitivo > 0, `licitación ${cualL}: hay techo y hay ajuste → ${JSON.stringify(aL).slice(0, 200)}`);
+        assert.strictEqual(ptL.cifras.techo_competitivo, aL.precio_sugerido, `licitación ${cualL}: el techo y el ajuste son el mismo precio`);
+        assert.strictEqual(ptL.cifras.adjudicacion_esperada, aL.total_sugerido, `licitación ${cualL}: y el mismo total`);
+        assert.strictEqual(ptL.cifras.techo_competitivo, ptL.dos_precios.muchas.precio, `licitación ${cualL}: el de tres o más ofertas`);
+        assert.ok(quien.entidad ? ptL.cifras.baja_procesos === null && aL.baja_mediana_pct === null : ptL.cifras.baja_procesos === cL.baja_mercado.procesos_contados && aL.baja_mediana_pct === cL.baja_mercado.baja_mediana,
+          `licitación ${cualL}: la baja es la de la entidad → ${JSON.stringify([ptL.cifras.baja_procesos, aL.baja_mediana_pct])}`);
+      }
       assert.strictEqual(pt.cifras.baja_procesos, cp.baja_mercado.procesos_contados);
       assert.ok(pt.cifras.baja_procesos >= MIN_PROCESOS_TECHO);
       // el piso se reproduce a mano desde el resumen del MISMO presupuesto
@@ -43773,6 +43887,23 @@ async function main() {
         assert.strictEqual(r.tau_pct, pt.cifras.tau_pct);
         assert.strictEqual(r.valor > 0, r.desglose.precio_sin_iva_utilidad > pt.cifras.piso_sin_utilidad,
           "la ganancia es positiva exactamente cuando el precio pasa el punto de equilibrio del panel");
+        /* 28-dic-2026: en LICITACIÓN DE OBRA la identidad vale para los DOS precios: el de tres o más ofertas, que hace la cuenta, y el
+           de una o dos, que la acompaña. Tres costos, sacados de los dos precios (costo × 1,20 ÷ 0,95 es su punto de equilibrio): le
+           alcanzan los dos; solo el segundo; y ninguno, donde su mínimo ya no cabe en el presupuesto y lo de una o dos ofertas ni
+           siquiera viaja. Con 1 % de utilidad, el mínimo queda pegado al punto de equilibrio y el segundo caso cabe */
+        const aiuB = { administracion_pct: 15, imprevistos_pct: 5, utilidad_pct: 1, modo: "aditivo" }, casosB = [];
+        const panelL = (cdL) => pisoTecho({ presupuesto_oficial: PO, costo_directo: cdL, contribucion_pct: 5, deducciones_pct: null, aiu: aiuB, baja: bajaBase, competencia: compBase, modalidad: "Licitación pública Obra Publica", tipo_trabajo: "obra" });
+        const [corte3, corte1] = ["muchas", "pocas"].map((k) => (panelL(700e6).dos_precios[k].precio * 0.95) / 1.2);
+        for (const cdL of [corte3 * 0.93, (corte3 + corte1) / 2, corte1 * 1.04].map(Math.round)) {
+          const rL = g({ costo_directo: cdL, aiu: aiuB, aiu_origen: "suyo", modalidad: "Licitación pública Obra Publica" }), ptL = panelL(cdL), pocasL = rL.dos_precios.pocas.valor;
+          assert.strictEqual(rL.precio_esperado, ptL.cifras.adjudicacion_esperada, "licitación de obra: el precio de referencia es el MISMO total del panel");
+          assert.strictEqual(rL.desglose.precio_sin_iva_utilidad, ptL.cifras.techo_competitivo, "licitación de obra: y sin el IVA de la utilidad, su techo al peso");
+          assert.strictEqual(rL.valor > 0, ptL.dos_precios.muchas.precio > ptL.cifras.piso_sin_utilidad, "licitación de obra: con tres o más ofertas deja plata exactamente donde el panel dice que cubre su costo");
+          assert.strictEqual(pocasL === null, ptL.cifras.piso_rentable > ptL.cifras.precio_maximo, `licitación de obra: lo de una o dos ofertas falta exactamente cuando su mínimo no cabe → ${pocasL}`);
+          if (pocasL !== null) assert.strictEqual(pocasL > 0, ptL.dos_precios.pocas.precio > ptL.cifras.piso_sin_utilidad, "licitación de obra: y si viaja, deja plata donde el panel lo dice");
+          casosB.push(`${rL.valor > 0}/${pocasL === null ? "no cabe" : pocasL > 0}`);
+        }
+        assert.deepStrictEqual(casosB, ["true/true", "false/true", "false/no cabe"], "licitación de obra: los tres costos pasan por los tres casos");
       }
 
       /* C · EN EL PISO RENTABLE LA GANANCIA VALE `CD × U/100`. Es la definición
@@ -46657,6 +46788,9 @@ async function main() {
         `el margen dice si su techo es una referencia (${objetivo.modalidad_de_contratacion})`);
       assert.strictEqual(primero.margen_estimado.donde, require("../lib/indice_baja.js").dondeSeMidio(pt.cifras.baja_granularidad), "el recorrido dice DÓNDE se midió el techo, con la misma derivación que la tarjeta");
       assert.ok([...require("../lib/indice_baja.js").GRANULARIDADES.map((g) => require("../lib/indice_baja.js").dondeSeMidio(g)), "esta zona"].includes(primero.margen_estimado.donde), primero.margen_estimado.donde);
+      /* 28-dic-2026: los dos precios de licitación salen solo si SECOP II la publica como de obra; esta dice «Licitación pública» a secas y sigue
+         como estaba, aunque su objeto sea de obra (las que sí los dan, en «unidad dos precios en licitación», punto 6) */
+      assert.ok(objetivo.modalidad_de_contratacion === "Licitación pública" && objetivo.filtro.tipo === "obra" && primero.margen_estimado.con_tres_o_mas === false && pt.dos_precios === null, `licitación sin el literal de obra: el recorrido de siempre → ${objetivo.modalidad_de_contratacion} · ${JSON.stringify(primero.margen_estimado)}`);
       assert.strictEqual(rM2.cuerpo.margen.con_margen, antesConMargen + 1, "con_margen sube en uno (F8)");
       assert.ok(rM2.cuerpo.resultados.slice(1).every((f) => f.margen_estimado.valor == null), "las demás siguen «Sin referencia», abajo");
       assert.ok(!("margen_estimado" in r0.cuerpo.resultados[0]), "fuera del orden por margen el campo no viaja: no se pagan los borradores");
@@ -51406,33 +51540,7 @@ async function main() {
         assert.strictEqual(nodosV[2].textContent, "Avisar que le interesa");
       }
 
-      const JERGA_HTML = [
-        [/\bUNSPSC\b/, "UNSPSC"], [/\bCRPC?\b/, "CRP/CRPC"], [/capacidad residual|K residual/i, "capacidad residual"], [/\btertil/i, "tertil"],
-        [/baja de mercado/i, "baja de mercado"], [/[ií]ndice de (?:baja|competencia)/i, "índice de baja/competencia"], [/habilitante/i, "habilitante"],
-        [/subsanable/i, "subsanable"], [/causal\s+O\b/i, "causal O"], [/\bSMMLV\b/, "SMMLV"], [/estado del procedimiento/i, "estado del procedimiento"],
-        [/\bpertinencia\b/i, "pertinencia"], [/\btier\b/i, "tier"], [/\bN\/A\b/, "N/A"], [/perfiles RUP/, "perfiles RUP"], [/Reconstruir índice/, "Reconstruir índice"],
-        [/Modo AIU/i, "Modo AIU"], [/Calcular APU|Exportar Excel/, "Calcular APU / Exportar Excel"], [/Códigos UNSPSC/i, "Códigos UNSPSC"], [/\bK\s*✓/, "K ✓"],
-        /* La pantalla donde se FIJA EL PRECIO hablaba en siglas del modelo
-           (5-sep-2026): «VEG» tres veces —el rótulo de la cifra, la columna de
-           las tres opciones y la frase que dice cuál decide— y «pp» en la
-           meseta. Ninguna de las dos se explica en ninguna pantalla, y la
-           primera es EXACTAMENTE la cifra con la que se fija un precio. */
-        [/\bVEG\b/, "VEG"], [/\bpp\b/, "pp (puntos porcentuales)"],
-        /* Y la manifestación de interés tenía TRES nombres a la vez: el rótulo
-           de la hoja de filtros («Manifestación de interés»), el tipo de aviso
-           de Mis procesos («Manifestar interés») y el del glosario, que es el
-           que manda («Avisar que le interesa»). */
-        [/Manifestaci[óo]n de inter[ée]s/, "Manifestación de interés (el rótulo sale del glosario)"],
-        /* La NOTACIÓN ESTADÍSTICA es jerga aunque parezca inocua (6-sep-2026,
-           M-DGF-01): «p25 3 % · p75 9 %» no lo lee nadie fuera del oficio, y
-           «Descuento típico del mercado» es el rótulo que el dueño ya rechazó
-           («¿de qué me sirve que me diga que la entidad adjudica el 95 % de su
-           presupuesto?», MEMORIA § «LA BAJA DE MERCADO SE DICE COMO INSTRUCCIÓN
-           DE PRECIO»): la cifra no mide una propiedad de la entidad, mide cuánto
-           descontó quien ganó. El hecho se cuenta: «La mitad de las adjudicaciones
-           bajan entre 3 % y 9 %», bajo «Cuánto se suele bajar del presupuesto». */
-        [/\bp(?:25|75)\b/, "p25/p75 (notación estadística)"], [/descuento t[íi]pico/i, "«descuento típico»"],
-      ];
+      const JERGA_HTML = JERGA_PANTALLA;   // vive arriba desde el 28-dic-2026: la usa también «unidad dos precios en licitación»
       for (const [re, nombre] of JERGA_HTML) {
         const m = visibleHtml.match(re);
         assert.ok(!m, `index.html enseña jerga «${nombre}»: …${visibleHtml.slice(Math.max(0, (m && m.index) - 60), (m && m.index) + 60).replace(/\n/g, " ")}…`);
@@ -51927,6 +52035,12 @@ async function main() {
           // …pero si su mínimo no cabe en el presupuesto, el rojo de siempre: es el «No se presente» de Precios (segunda revisión)
           const lmSobre = lineaMargen({ valor: -5, piso: 15, techo: 10, techo_es_referencia: true, minimo_sobre_presupuesto: true });
           assert.ok(/aquí no da/.test(lmSobre) && /text-red-700/.test(lmSobre) && !/text-amber-900/.test(lmSobre), `mínimo sobre el presupuesto → ${lmSobre}`);
+          /* 28-dic-2026: en licitación de obra ese precio es el centro de las ofertas cuando llegan tres o más, contado en el país; el lugar
+             donde se midió la baja de la entidad no lo explica y no se nombra. Todo lo de arriba sigue igual sin la marca */
+          const lmDos = lineaMargen({ valor: 5, piso: 10, techo: 15, donde: "el país", techo_es_referencia: true, con_tres_o_mas: true });
+          assert.ok(/ y el centro de las ofertas cuando llegan tres o más \(\$15\)/.test(lmDos) && !/adjudicar|en el país/.test(lmDos), `el recorrido en licitación de obra → ${lmDos}`);
+          const lmDosBajo = lineaMargen({ valor: -5, piso: 15, techo: 10, techo_es_referencia: true, con_tres_o_mas: true });
+          assert.ok(/El centro de las ofertas cuando llegan tres o más está POR DEBAJO de su mínimo; es una referencia, no un requisito para ganar/.test(lmDosBajo) && /text-amber-900/.test(lmDosBajo) && !/aquí no da|adjudicar/.test(lmDosBajo), `y por debajo de su mínimo → ${lmDosBajo}`);
           {
             // 3-nov-2026: el ámbar ya no dice «con detalles por revisar»: NOMBRA lo que hay que revisar
             const sd = lineaRequisitos({ p1_rup: { sin_dato: true } });
@@ -63159,6 +63273,26 @@ async function main() {
       const sinBaja = entradaPT(m, { baja: null });
       assert.ok(sinBaja.estado === "presentarse" && /Sin referencia/.test(sinBaja.detalle), `${m}: sin historial, el rango y por qué no hay referencia → ${sinBaja.estado} «${sinBaja.detalle}»`);
     }
+    /* 28-dic-2026: el bucle de arriba es de una «Licitación pública» a secas, y así sigue valiendo en las dos. En la que SECOP II publica
+       como DE OBRA el techo dejó de ser el presupuesto menos la baja de la entidad: son dos precios contados en el país, y con esta
+       entidad, que baja 30 %, ya no quedan bajo el mínimo. Lo que se cuidaba (la referencia no decide, no se dice «baje», los rechazos
+       ciertos mandan) va aquí */
+    {
+      const m = "Licitación pública Obra Publica", obra = { tipo_trabajo: "obra" }, costoDe = (minimo) => Math.round((minimo * 0.95) / 1.2);
+      for (const [cual, extraL] of [["con su historial", obra], ["sin historial", { ...obra, baja: null }]]) {
+        const r0 = entradaPT(m, extraL), dL = r0.dos_precios, entreLosDos = (dL.muchas.precio + dL.pocas.precio) / 2;
+        assert.ok(r0.cifras.techo_competitivo === dL.muchas.precio && r0.cifras.techo_competitivo > r0.cifras.piso_rentable && !/por debajo de su mínimo/.test(r0.detalle), `${m}, ${cual}: el techo es el de tres o más ofertas, no la baja de la entidad → ${r0.cifras.techo_competitivo} «${r0.detalle}»`);
+        const r = entradaPT(m, { ...extraL, costo_directo: costoDe(entreLosDos), precio_actual: (entreLosDos + 1e9) / 2 });
+        assert.ok(r.cifras.techo_competitivo < r.cifras.piso_rentable && r.cifras.piso_rentable < dL.pocas.precio, `${m}, ${cual}: su mínimo queda entre los dos precios → ${r.cifras.piso_rentable}`);
+        assert.ok(r.techo_es_referencia === true && r.estado === "presentarse" && r.veredicto === `Preséntese entre ${PT.cop(r.cifras.piso_rentable)} y $1.000.000.000.`, `${m}, ${cual}: el veredicto va del mínimo al presupuesto → ${r.estado} «${r.veredicto}»`);
+        assert.ok(/referencia, no un requisito para ganar/.test(r.detalle) && /el primero queda por debajo de su mínimo/.test(r.detalle) && /apenas predice quién gana/.test(r.detalle), `${m}, ${cual}: el detalle dice cuál no le alcanza y qué es → «${r.detalle}»`);
+        assert.ok(r.precio_actual_estado === "en_rango" && /cubre su mínimo y cabe en el presupuesto/.test(r.frase_precio_actual) && !/baje hasta/.test(r.frase_precio_actual), `${m}, ${cual}: sobre el techo no se le dice «baje» → «${r.frase_precio_actual}»`);
+        assert.ok(/si llegan tres o más ofertas, el centro de lo que ofrecen todos suele quedar cerca de/.test(r.frases.techo) && !/probablemente se gana/.test(r.frases.techo), `${m}, ${cual}: «${r.frases.techo}»`);
+        assert.strictEqual(entradaPT(m, { ...extraL, presupuesto_oficial: 800e6 }).estado, "no_presentarse_supera_presupuesto", `${m}, ${cual}: el mínimo sobre el presupuesto sigue siendo «No se presente»`);
+        assert.strictEqual(entradaPT(m, { ...extraL, presupuesto_oficial: 890e6, iva_utilidad: { variante: "con_iva" } }).estado, "no_presentarse_supera_presupuesto", `${m}, ${cual}: con el IVA de la utilidad pasa el presupuesto`);
+        assert.strictEqual(entradaPT(m, { ...extraL, presupuesto_oficial: 890e6, iva_utilidad: null }).estado, "confirmar_iva", `${m}, ${cual}: sin saber si cuenta el IVA, la duda de siempre`);
+      }
+    }
     const rReg = entradaPT("Contratación régimen especial (con ofertas)");
     assert.ok(rReg.techo_es_referencia === false && rReg.estado === "no_presentarse" && rReg.precio_actual_estado === "sobre_el_techo", `régimen especial, sin medir: la regla de antes → ${rReg.estado} · ${rReg.precio_actual_estado}`);
 
@@ -63217,6 +63351,16 @@ async function main() {
       assert.ok(gL.valor === gR.valor, "la cifra no cambia: cambia la frase que decidía con ella");
       assert.ok(gL.techo_es_referencia === true && gR.techo_es_referencia === false, "la tarjeta sabe, por la modalidad, si su precio de referencia es solo eso");
       assert.ok(gR.veredicto === "pierde" && gR.perdida_al_precio_de_referencia === false && /deja una pérdida/.test(gR.frase), `régimen especial, sin medir: la de antes → «${gR.frase}»`);
+      /* 28-dic-2026: en la que se publica como DE OBRA el precio de referencia lo hace la tabla de los dos precios, no la baja de la entidad (30 %):
+         su ventana —pierde con tres o más ofertas y su mínimo cabe— va en gRef */
+      const LIC_OBRA = "Licitación pública Obra Publica", gLic = gan(LIC_OBRA);
+      assert.ok(gLic.veredicto === "deja" && gLic.dos_precios && gLic.precio_esperado === gLic.dos_precios.muchas.total, `licitación de obra: una entidad que baja 30 % ya no convierte la cuenta en pérdida → ${gLic.veredicto} ${gLic.precio_esperado}`);
+      /* con 1 % de utilidad y sin imprevistos hay sitio: el costo que pone su mínimo a mitad de camino entre el precio de tres o más
+         ofertas y el máximo que cabe. A mano: mínimo = costo × 1,11 ÷ 0,93; el IVA de la utilidad es 0,19 × 0,01 ÷ 1,11 de su precio */
+      const aiuRef = { administracion_pct: 10, imprevistos_pct: 0, utilidad_pct: 1 }, cabeRef = (total) => total / (1 + (0.19 * 0.01) / 1.11);
+      const gRef = gan(LIC_OBRA, { aiu: aiuRef, costo_directo: Math.round((((cabeRef(gLic.precio_esperado) + cabeRef(1e9)) / 2) * 0.93) / 1.11) });
+      assert.ok(gRef.veredicto === "pierde" && gRef.perdida_al_precio_de_referencia === true && /^Con el centro de las ofertas cuando llegan tres o más, \$/.test(gRef.frase) && /Es una referencia, no un requisito para ganar/.test(gRef.frase) && /Su precio mínimo para no perder plata es \$/.test(gRef.frase),
+        `licitación de obra con costo → ${gRef.veredicto} ${gRef.perdida_al_precio_de_referencia} «${gRef.frase}»`);
       const gSin = gan("Licitación pública", { costo_directo: null, borrador: null, aiu: { administracion_pct: 10, imprevistos_pct: 5, utilidad_pct: 1 } });
       assert.ok(gSin.perdida_al_precio_de_referencia === false, `sin costo, la pérdida es de la estructura de precio y vale a cualquier precio → ${gSin.veredicto}`);
       assert.strictEqual(G.gananciaDeProceso({ presupuesto_oficial: null }).perdida_al_precio_de_referencia, false, "el campo viaja también sin cifra");
@@ -63233,7 +63377,7 @@ async function main() {
       const jsG = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
       const extraerG = (nombre) => { const i = jsG.indexOf(`function ${nombre}(`); assert.ok(i > 0, `app.js sin ${nombre}`); let d = 0;
         for (let k = jsG.indexOf("{", i); k < jsG.length; k++) { if (jsG[k] === "{") d++; else if (jsG[k] === "}") { d--; if (d === 0) return jsG.slice(i, k + 1); } } throw new Error(`${nombre} sin cierre`); };
-      const modalDe = (g) => {
+      const modalDe = (g, aiuG = {}) => {
         const nodosG = {};
         const $G = (id) => nodosG[id] || (nodosG[id] = { id, innerHTML: "", textContent: "", value: "", checked: false, addEventListener() {} });
         const fmtG = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
@@ -63241,10 +63385,12 @@ async function main() {
           `let gananciaEnDetalle = estado; ${extraerG("pintarDetalleGanancia")}; pintarDetalleGanancia();`)(
           $G, { Ganancia: require("../public/ganancia.js") }, (x) => String(x == null ? "" : x), (v) => (v < 0 ? "-$" : "$") + fmtG.format(Math.abs(Math.round(v))),
           "VERDE", "ROJO", () => "", () => {}, () => {}, () => {},
-          { l: {}, g, ajustes: { administracion_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, contribucion_en_administracion: false, declarada: true } });
+          { l: {}, g, ajustes: { administracion_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, contribucion_en_administracion: false, declarada: true, ...aiuG } });
         return nodosG["modal-cuerpo"].innerHTML;
       };
-      const mRef = modalDe(gL), mRoja = modalDe(gR);
+      const mRef = modalDe(gL), mRoja = modalDe(gR), mLic = modalDe(gRef, aiuRef);
+      assert.ok(/Al precio de referencia perdería/.test(mLic) && /Es el centro de las ofertas cuando llegan tres o más, no un requisito para ganar/.test(mLic) && /Su precio mínimo para no perder plata es \$/.test(mLic)
+        && !/no hay escenario en que este contrato deje plata/.test(mLic) && !/ROJO/.test(mLic.slice(0, mLic.indexOf("Al precio de referencia") + 200)), "el detalle de la licitación de obra (28-dic-2026): de qué precio habla, sin rojo");
       assert.ok(/Al precio de referencia perdería/.test(mRef) && /no un requisito para ganar/.test(mRef) && /Su precio mínimo para no perder plata es \$/.test(mRef)
         && !/no hay escenario en que este contrato deje plata/.test(mRef) && !/ROJO/.test(mRef.slice(0, mRef.indexOf("Al precio de referencia") + 200)), "el detalle de la licitación: la referencia, sin rojo");
       assert.ok(/Pierde \$[\d.]+, aun en el mejor de los casos/.test(mRoja) && /ROJO/.test(mRoja), "el detalle del régimen especial: el rojo de siempre");
@@ -63736,6 +63882,893 @@ async function main() {
     assert.ok(/28 de octubre de 2026/.test(aviso) && /licitación y en menor cuantía/.test(aviso) && /apenas predice quién gana/.test(aviso) && /Precios/.test(aviso) && !/\bhidden\b/.test(htmlFP.match(/<p id="aviso-orden-precio"[^>]*>/)[0]),
       `el aviso del orden, visible, con fecha, modalidades, motivo y adónde ir → «${aviso.replace(/\s+/g, " ").trim()}»`);
     console.log("· unidad frecuencia por precio: el generador cuenta a mano (franja, tramo, 1/n, la mínima fuera, 2026 de prueba) · la tabla con huella y verificación de ≥ 300 procesos · la frase de su franja, 3 puntos abajo en la misma población, el azar y la resta del 3 % · franja chica, modalidad sin medir y sin precio se callan · la conclusión sigue a la verificación · Precios con la base a cualquier precio");
+  }
+
+  /* ═══ DOS PRECIOS EN LICITACIÓN (28-dic-2026, decisión del dueño) ══════════════════════════════════════════
+     Hasta ese día el panel daba UN precio en licitación: el presupuesto menos la baja de la entidad. Esa cifra junta
+     procesos con pocas y con muchas ofertas, y son dos mundos. Ahora son dos, contados en las licitaciones de obra de
+     todo el país (lib/dos_precios_licitacion, data/dos_precios_licitacion.json): el de tres o más ofertas, que ocupa el
+     lugar del techo, y el de una o dos. Aquí se EJECUTAN el lector, el panel, la ganancia, el ajuste, la lista, la
+     consulta del grupo y las pantallas. Ningún porcentaje de la tabla del despliegue se copia en la prueba: se lee del
+     archivo, o se usa una hecha a mano, para que regenerarla no la rompa. Las fallas se juntan y se dicen de una vez. */
+  bqDosPrecios: { if (!corre("unidad dos precios en licitación")) break bqDosPrecios;
+    const { isDeepStrictEqual: igualDP } = require("util");
+    const fallasDP = []; let hechasDP = 0;
+    const okDP = (c, que) => { hechasDP++; if (!c) fallasDP.push(typeof que === "function" ? que() : que); };
+    // cada tramo por su cuenta: lo que LANCE uno no tapa lo que falla en los demás
+    const tramoDP = async (nombre, f) => { try { await f(); } catch (e) { hechasDP++; fallasDP.push(`${nombre}: lanzó «${String((e && e.message) || e).split("\n")[0].slice(0, 200)}»`); } };
+    const cortaDP = (x) => String(JSON.stringify(x)).slice(0, 260);
+    /* LIC es como SECOP II publica la licitación de OBRA; A_SECAS, la que no dice de qué es. Manda ese literal y no lo que se lee en el objeto:
+       la lista lee como obra también el aseo, las torres de comunicaciones o las concesiones que salen como «Licitación pública» a secas, y esas
+       se suelen adjudicar casi por el presupuesto aunque lleguen muchas ofertas (cuántas son, en la cabecera de lib/dos_precios_licitacion) */
+    const LIC = "Licitación pública Obra Publica", A_SECAS = "Licitación pública", MEN = "Selección Abreviada de Menor Cuantía", PO = 1e9, TIPOSd = require("../public/filtros.js").TIPOS_TRABAJO.map((x) => x.id);
+    /* …y el tipo de trabajo solo QUITA, y solo en uno: la interventoría publicada como obra. «Servicios», «suministro» y «consultoría» (la obra que trae «ajuste de estudios y diseños») no
+       quitan nada: es lo que la regla contesta de una de cada cuatro obras cuando del proceso solo se tiene el nombre */
+    const SIN_DOS = ["interventoria"], conDos = (t) => !SIN_DOS.includes(t);
+    // un caso real de 2026, publicado a secas y que la lista lee como obra: llegaron seis ofertas y se adjudicó al 99,9 %
+    const TORRES = "Mantenimiento preventivo y correctivo de la infraestructura metálica (torres de comunicaciones)";
+    const archivoDP = path.join(__dirname, "..", "data", "dos_precios_licitacion.json");
+    const TABLA = fs.existsSync(archivoDP) ? JSON.parse(fs.readFileSync(archivoDP, "utf8")) : null;
+    const IBd = require("../lib/indice_baja.js"), GANd = require("../public/ganancia.js"), { cop: copDP } = require("../lib/apu/piso_techo.js");
+    const hoyDP = { pisoTecho: require("../lib/apu/piso_techo.js").pisoTecho, gananciaDeProceso: require("../lib/ganancia.js").gananciaDeProceso, ajusteCompetitivo: require("../lib/apu/rentabilidad.js").ajusteCompetitivo };
+
+    /* las entradas: administración 10, imprevistos 5, utilidad 5; de cada acta salen 5 % de contribución y 2 % de
+       deducciones. A mano: mínimo = costo × 1,20 ÷ 0,93; el IVA de la utilidad es 0,19 × 0,05 ÷ 1,20 de su precio */
+    const AIUd = { administracion_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, modo: "aditivo" }, FRAC = (0.19 * 0.05) / 1.2;
+    const costoPara = (minimo) => Math.round((minimo * 0.93) / 1.2);
+    const historia = { nivel: "medio", baja_mediana: 3, baja_p25: 1, baja_p75: 8, procesos_contados: 12, granularidad_utilizada: "entidad", mensaje: "Los que ganaron aquí bajaron 3 %." };
+    const BAJASd = { "con historial": historia, "sin historial": null, "con 3 procesos": { nivel: "sin_dato", baja_mediana: null, procesos_contados: 3, granularidad_utilizada: null, mensaje: "Hay 3 procesos." }, "con la baja sin leer": IBd.SIN_LECTURA_BAJA };
+    const IVASd = { con_iva: "con_iva", sin_iva: "sin_iva", no_se_sabe: null };
+    const ePT = (modalidad, baja, iva, cd, mas) => ({ presupuesto_oficial: PO, costo_directo: cd, aiu: AIUd, deducciones_pct: 2, baja, modalidad, tipo_trabajo: "obra", precio_actual: 950e6, iva_utilidad: iva ? { variante: iva } : null, ...mas });
+    const eGA = (modalidad, baja, iva, cd, mas) => ({ presupuesto_oficial: PO, tipo_trabajo: "obra", baja, costo_directo: cd, borrador: cd == null ? null : "b1", aiu: AIUd, aiu_origen: "suyo", deducciones_pct: 2,
+      contribucion_declarada: true, variante_iva: iva, modalidad, p_ganar: 0.2, ...mas });
+    // el ajuste recibe el objeto que ya calculó el panel: `dos` es el de pisoTecho, o nada
+    const eAJ = (modalidad, baja, iva, dos = null) => ({ baja, presupuesto_oficial: PO, precio_oferta: 900e6, modalidad, iva_utilidad: { variante: iva, fraccion: FRAC }, dos_precios: dos });
+
+    /* lo que ninguna salida puede traer: un hueco convertido en texto, un precio en cero o un número que no lo es */
+    const recorrer = (o, ruta = "") => (o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => recorrer(v, ruta ? `${ruta}.${k}` : k)) : [[ruta, o]]);
+    const suciedad = (o) => recorrer(o).filter(([, v]) => (typeof v === "number" ? !Number.isFinite(v) : typeof v === "string" && /undefined|\bnull\b|NaN|Infinity|\$\s?0(?![\d.])|\$\s?-/.test(v))).map(([r, v]) => `${r}: ${String(v).slice(0, 140)}`);
+    const textosDP = [];   // todo lo que el servidor redacta en licitación, para la cerca de lenguaje del final
+    const porServicio = {};   // las respuestas del servicio de Precios, para pintarlas al final
+    const anotar = (de, o) => { for (const [r, v] of recorrer(o)) if (typeof v === "string" && /\s/.test(v)) textosDP.push([`${de}.${r}`, v]); };
+
+    /* las funciones con OTRA tabla en el despliegue: el archivo se cambia en la memoria de `require` y los módulos se cargan
+       de nuevo (el lector lee la tabla una sola vez por instancia) */
+    const conTabla = async (t, f, otros = []) => {
+      const tablaR = require.resolve("../data/dos_precios_licitacion.json");
+      const modsR = ["../lib/dos_precios_licitacion.js", "../lib/apu/piso_techo.js", "../lib/ganancia.js", "../lib/apu/rentabilidad.js", ...otros].map((m) => require.resolve(m));
+      const antes = [tablaR, ...modsR].map((r) => [r, require.cache[r]]);
+      try {
+        for (const r of modsR) delete require.cache[r];
+        require.cache[tablaR] = { id: tablaR, filename: tablaR, loaded: true, exports: t };
+        return await f({ pisoTecho: require(modsR[1]).pisoTecho, gananciaDeProceso: require(modsR[2]).gananciaDeProceso, ajusteCompetitivo: require(modsR[3]).ajusteCompetitivo, dosPrecios: require(modsR[0]).dosPrecios, otros: modsR.slice(4).map((r) => require(r)) });
+      } finally { for (const [r, m] of antes) { if (m) require.cache[r] = m; else delete require.cache[r]; } }
+    };
+    const tablaCon = (ruta, v, de = TABLA) => { const t = JSON.parse(JSON.stringify(de)), p = ruta.split("."), u = p.pop(), o = p.reduce((x, k) => x[k], t); if (v === undefined) delete o[u]; else o[u] = v; return t; };
+
+    /* LA HUELLA DE ANTES. La salida ENTERA de las tres funciones sobre la misma rejilla (4 historiales × 3 casos del IVA × 4
+       costos), con el código de ANTES del cambio (commit 2ed0648) y por clase de modalidad: [panel, ganancia, ajuste]. El
+       único campo que repite el nombre publicado (`cifras.modalidad`) se iguala, y así una huella por clase vale para todos
+       sus nombres. Si una falla fuera de licitación, los dos precios se salieron de su sitio; si esa salida se cambió A
+       PROPÓSITO, la huella nueva sale en el mensaje de la falla: se cambia aquí diciendo por qué. Abajo, la de una LICITACIÓN
+       por tipo de trabajo: los dos precios se midieron en obra, y la que no se publica como de obra tiene que salir como antes */
+    const HUELLAS_DE_ANTES = {
+      concurso: ["d11fba8f1487", "33cc5ebfb4b1", "5b7114525f6c"],
+      desconocida: ["691f17ba0760", "33cc5ebfb4b1", "a938aae05749"],
+      licitacion: ["7f32fdc618bc", "061065b5d5d1", "b1b124432687"],
+      menor_cuantia: ["06188353a145", "061065b5d5d1", "f248a318dd68"],
+      minima: ["effcca037c35", "33cc5ebfb4b1", "2a1c4d08f84a"],
+      otra: ["d11fba8f1487", "33cc5ebfb4b1", "ccf24163f06d"],
+      regimen_especial: ["d11fba8f1487", "33cc5ebfb4b1", "2a1ca823156c"],
+      seleccion_abreviada: ["d11fba8f1487", "33cc5ebfb4b1", "27c15b7b73e0"],
+      subasta: ["d11fba8f1487", "33cc5ebfb4b1", "3ff5cecbaaff"],
+    };
+    const HUELLAS_POR_TIPO = {
+      obra: ["7f32fdc618bc", "061065b5d5d1", "b1b124432687"],
+      consultoria: ["7f32fdc618bc", "4648e61714a0", "b1b124432687"],
+      interventoria: ["7f32fdc618bc", "4648e61714a0", "b1b124432687"],
+      suministro: ["7f32fdc618bc", "061065b5d5d1", "b1b124432687"],
+      servicios: ["7f32fdc618bc", "061065b5d5d1", "b1b124432687"],
+      no_se_sabe: ["7f32fdc618bc", "061065b5d5d1", "b1b124432687"],
+    };
+    const canonico = (v) => (Array.isArray(v) ? v.map(canonico) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonico(v[k])])) : typeof v === "number" && !Number.isFinite(v) ? String(v) : v);
+    const huellaDe = (xs) => require("crypto").createHash("sha256").update(JSON.stringify(canonico(xs))).digest("hex").slice(0, 12);
+    const rejilla = (m, modalidad, tipo = "obra") => {
+      const s = { panel: [], ganancia: [], ajuste: [], nuevos: [] };
+      const guardar = (donde, o) => {
+        /* y el otro campo nuevo de la ganancia, en todas las modalidades: el 5 % que se descontaría sin la casilla de los impuestos (28-dic-2026).
+           Se separa y se comprueba; con él aparte, la huella sigue siendo la de antes */
+        const { dos_precios: d, contribucion_posible_pct: posible, ...resto } = o;
+        if (donde === "ganancia") okDP(posible === (/^(?:consultoria|interventoria)$/.test(tipo) ? 0 : 5), `la ganancia de «${modalidad}», tipo «${tipo}», dice cuánto se descontaría sin la casilla → ${posible}`);
+        if (resto.cifras && resto.cifras.modalidad === modalidad) resto.cifras = { ...resto.cifras, modalidad: "la suya" };
+        s[donde].push(resto); s.nuevos.push(d);
+      };
+      for (const baja of Object.values(BAJASd)) for (const iva of Object.values(IVASd)) {
+        let dos = null;
+        for (const cd of [null, 600e6, 790e6, 900e6]) {
+          const p = m.pisoTecho(ePT(modalidad, baja, iva, cd, { tipo_trabajo: tipo })); dos = p.dos_precios || dos;
+          guardar("panel", p); guardar("ganancia", m.gananciaDeProceso(eGA(modalidad, baja, iva, cd, { tipo_trabajo: tipo })));
+        }
+        guardar("ajuste", m.ajusteCompetitivo(eAJ(modalidad, baja, iva, dos)));
+      }
+      return { huellas: [huellaDe(s.panel), huellaDe(s.ganancia), huellaDe(s.ajuste)], nuevos: s.nuevos, n: s.panel.length + s.ganancia.length + s.ajuste.length };
+    };
+
+    /* 1 · EL LECTOR DE LA TABLA, con una tabla hecha A MANO: regenerar la del despliegue no mueve ninguna de estas cifras */
+    await tramoDP("(1) el lector", async () => {
+      const DP = require("../lib/dos_precios_licitacion.js");
+      const MANO = { formato: 1, modalidad: "licitacion", generado: "2026-10-01", adjudicadas_desde: "2026-04-01", adjudicadas_hasta: "2026-09-30", adjudicadas: 500,
+        una_o_dos: { procesos: 120, con_precio: 110, adjudicado_pct: { p25: 99.5, p50: 99.9, p75: 100 } },
+        tres_a_cinco: { procesos: 60, con_precio: 55, adjudicado_pct: { p25: 96, p50: 98.68, p75: 99.9 } },
+        tres_o_mas: { procesos: 380, con_centro: 300, centro_pct: { p25: 93.5, p50: 94.2, p75: 95.1 } },
+        prueba: { anio: 2026, tres_o_mas: { procesos: 470, de: 500, error_tipico: 0.73, nueve_de_diez: 2.96 } } };
+      const con = (ruta, v) => tablaCon(ruta, v, MANO), leer = (t, ...r) => DP.dosPrecios({ modalidad: LIC, tipo_trabajo: "obra", presupuesto_oficial: r.length ? r[0] : PO, ...r[1] }, { tabla: t });
+      const textoDe = (x) => [x.rotulo, x.corto, x.que_es, x.nota].join(" · ");
+      const d = leer(MANO), precios = (x) => x && [x.muchas.total, x.muchas.pct, x.pocas.total, x.pocas.pct];
+      okDP(igualDP(precios(d), [942e6, 94.2, 999e6, 99.9]), `(1) los dos precios son presupuesto × la tabla: 94,2 % con tres o más y 99,9 % con una o dos → ${cortaDP(precios(d))}`);
+      okDP(/tres o más/.test(d.muchas.rotulo) && /una o dos/.test(d.pocas.rotulo) && d.muchas.baja_pct === 5.8 && igualDP(d.mitad_central_pct, { desde: 93.5, hasta: 95.1 }), `(1) cada uno con su rótulo, su baja sin el polvo de la resta (5,8) y la mitad central → ${cortaDP([d.muchas.rotulo, d.pocas.rotulo, d.muchas.baja_pct, d.mitad_central_pct])}`);
+      const DE_CADA_100 = "De cada 100 licitaciones de obra del país, a 24 llegaron una o dos ofertas.", DE_3_A_5 = " A otras 12 llegaron de tres a cinco, y la mitad de esas se adjudicó al 98,6 % del presupuesto o más.";
+      okDP(d.cuantas === DE_CADA_100 + DE_3_A_5, `(1) cuántas tuvieron una o dos (120 de 500), cuántas de tres a cinco (60) y a cuánto, redondeado hacia abajo → «${d.cuantas}»`);
+      okDP(/, a 25 llegaron una o dos ofertas\. A otras 13 /.test((leer(tablaCon("tres_o_mas.procesos", 377, tablaCon("una_o_dos.procesos", 123, con("tres_a_cinco.procesos", 63)))) || {}).cuantas), "(1) y al entero más cercano: 123 de 500 son 25 de cada 100, y 63, 13");
+      okDP(d.nota === "Contado en 410 licitaciones de obra de todo el país, adjudicadas entre el 1 de abril y el 30 de septiembre de 2026. No es un precio sugerido ni un porcentaje de ganar.", `(1) la nota cuenta las que de verdad dan los dos precios (110 y 300, no las 500), y dice qué no es → «${d.nota}»`);
+      /* QUÉ ES CADA CIFRA, con las únicas palabras con que se puede decir: con tres o más es el CENTRO de las ofertas, no el precio al que
+         se adjudica (con menos de diez, quien gana suele ofrecer más); con una o dos, sí es el adjudicado */
+      okDP(d.muchas.que_es === "el centro de las ofertas cuando llegan tres o más" && d.pocas.que_es === "el precio al que se suele adjudicar cuando llegan una o dos" && !/adjudic/i.test(textoDe(d.muchas)), `(1) qué es cada cifra, y la de tres o más no dice «adjudicar» → «${textoDe(d.muchas)}» · «${d.pocas.que_es}»`);
+      const UNA_DE_DIEZ = "; en una de cada diez, a más de 2,9";
+      const PROBADO = (cuantas) => `Probado con ${cuantas} licitaciones que cerraron en 2026 con tres o más ofertas y ya se adjudicaron: en la mitad, el centro real quedó a menos de 0,8 puntos del presupuesto de esta cifra${UNA_DE_DIEZ}.`;
+      okDP(d.prueba === PROBADO("470 de las 500"), `(1) el error medido, redondeado en contra, y sobre cuántas de las que cerraron y ya se adjudicaron: de las demás no se sabe nada → «${d.prueba}»`);
+      // «en una de cada diez, a más de X» no puede quedar por debajo de lo de la mitad: con un dato dañado, la frase se contradecía sola
+      const conDiez = (x) => String((leer(con("prueba.tres_o_mas.nueve_de_diez", x)) || {}).prueba);
+      okDP(conDiez(0.72) === PROBADO("470 de las 500").replace(UNA_DE_DIEZ, "") && conDiez(0.73).endsWith("; en una de cada diez, a más de 0,7."), `(1) lo de una de cada diez se calla si es menos que lo de la mitad → «${conDiez(0.72)}» · «${conDiez(0.73)}»`);
+
+      /* LO DE TRES A CINCO se calla sin el bloque, con menos de 50, si no se separa un punto del centro o si sus conteos no cuadran, y
+         los dos precios no se mueven: es un hecho al lado, no un precio */
+      for (const [como, t] of [["sin el bloque", con("tres_a_cinco", undefined)], ["con 49 procesos con precio", con("tres_a_cinco.con_precio", 49)], ["a 0,9 puntos del centro", con("tres_a_cinco.adjudicado_pct.p50", 95.1)], ["por debajo del centro", con("tres_a_cinco.adjudicado_pct.p50", 93)],
+        ["con más procesos que las de tres o más", con("tres_a_cinco.procesos", 381)], ["con más precios que procesos", con("tres_a_cinco.con_precio", 61)]]) {
+        const x = leer(t);
+        okDP(x && x.cuantas === DE_CADA_100 && igualDP(precios(x), precios(d)), `(1) ${como}, lo de tres a cinco no se dice y los dos precios siguen iguales → «${x && x.cuantas}» ${cortaDP(precios(x))}`);
+      }
+      okDP(/A otras 12 /.test(leer(con("tres_a_cinco.con_precio", 50)).cuantas) && /al 95,2 %/.test(leer(con("tres_a_cinco.adjudicado_pct.p50", 95.25)).cuantas), "(1) con 50 justos y con más de un punto, sí se dice");
+      /* LA FRASE DE LA PRUEBA no dice «las N» sin saber cuántas cerraron, ni usa un `de` menor que las que comparó */
+      for (const [como, v] of [["sin `de`", undefined], ["con `de` en null", null], ["con `de` en texto", "500"], ["con `de` en cero", 0], ["con `de` negativo", -5], ["con `de` que no es un número", NaN], ["con `de` menor que las comparadas", 469]]) {
+        const x = leer(con("prueba.tres_o_mas.de", v));
+        okDP(x && x.prueba === PROBADO("470") && !/\blas \d/.test(x.prueba), `(1) ${como}, no dice «las» → «${x && x.prueba}»`);
+      }
+      okDP(leer(con("prueba.tres_o_mas.de", 470)).prueba === PROBADO("470 de las 470"), "(1) y si se compararon todas, lo dice");
+
+      // nunca pasan del presupuesto, a ningún tamaño; y con la tabla en su tope tampoco
+      const enElTope = con("una_o_dos.adjudicado_pct.p50", 100); enElTope.tres_o_mas.centro_pct = { p25: 100, p50: 100, p75: 100 };
+      for (const po of [1, 7, 999, 87654321, 3214567891, 45e9]) for (const x of [leer(MANO, po), leer(enElTope, po), leer(TABLA, po)]) okDP(x && x.muchas.total <= x.pocas.total && x.pocas.total <= po && x.muchas.total > 0, `(1) con un presupuesto de ${po}, los dos caben → ${cortaDP(x && [x.muchas.total, x.pocas.total])}`);
+      // `precioDe` cambia SU precio, no lo que paga la entidad
+      const dentro = leer(MANO, PO, { precioDe: (t) => t - 1000 });
+      okDP(dentro.muchas.total === 942e6 && dentro.muchas.precio === 942e6 - 1000 && dentro.pocas.precio === 999e6 - 1000, "(1) `total` es lo que paga la entidad y `precio`, el suyo");
+      // sin presupuesto no hay precio: null, jamás 0
+      for (const po of [null, undefined, "", 0, -5, NaN, "sin dato"]) okDP(leer(MANO, po) === null, `(1) con el presupuesto en ${String(po) || "vacío"} no hay precios, ni en cero`);
+
+      /* SOLO SI SECOP II LA PUBLICA COMO DE OBRA: la regla entera, como tabla. Las que no lo dicen y no son de obra se suelen adjudicar casi por
+         el presupuesto aunque lleguen muchas ofertas, y el precio de las obras les quitaba seis puntos que nadie midió. Los tipos salen de la
+         tabla del selector: uno nuevo obliga a decir aquí si quita los dos precios */
+      const { modalidadEnLlano: claseDe } = require("../lib/guia_proceso.js");
+      const LITERALES = [[LIC, true], ["Licitación pública Obra Pública", true], ["LICITACIÓN PÚBLICA OBRA PÚBLICA", true], ["licitacion publica  obra  publica", true], ["Licitación obra pública" /* así la llama SECOP I */, true],
+        [A_SECAS, false], ["Licitación Pública Acuerdo Marco de Precios", false], ["Licitación pública de obras", false], [MEN, false], [`${MEN} Obra Pública`, false], ["Concurso de méritos abierto", false], ["Mínima cuantía", false], ["Obra Publica", false], ["", false], [null, false], [undefined, false]];
+      const QUE_TIPOS = { obra: true, suministro: true, servicios: true, consultoria: true, interventoria: false };
+      okDP(igualDP([...TIPOSd].sort(), Object.keys(QUE_TIPOS).sort()) && TIPOSd.every((t) => conDos(t) === QUE_TIPOS[t]), `(1) cada tipo de trabajo del árbol tiene dicho si quita los dos precios → ${TIPOSd.join(", ")}`);
+      for (const [m, deObra] of LITERALES) for (const [t, siObra] of [...Object.entries(QUE_TIPOS), [" Obra ", true], ["Consultoría", true], [" INTERVENTORÍA ", false], ["no existe", true], ["", true], [null, true], [undefined, true]]) {
+        const { clave } = claseDe(m), hay = deObra && siObra, aqui = `(1) «${m}» de tipo «${t}»`;
+        okDP(DP.esLicitacionDeObra({ modalidad: m, tipo_trabajo: t }) === hay && DP.esLicitacionDeObra({ modalidad: m, clave, tipo_trabajo: t }) === hay, `${aqui}: ${hay ? "es" : "no es"} una licitación de obra, con la clave ya sacada o sin ella`);
+        okDP(!!leer(MANO, PO, { modalidad: m, tipo_trabajo: t }) === hay, `${aqui}: ${hay ? "hay" : "no hay"} dos precios → ${cortaDP(precios(leer(MANO, PO, { modalidad: m, tipo_trabajo: t })))}`);
+        // la clave es un atajo de quien ya la sacó: sola, sin lo que publicó SECOP II, no alcanza
+        okDP(DP.esLicitacionDeObra({ clave, tipo_trabajo: t }) === false && leer(MANO, PO, { modalidad: null, clave, tipo_trabajo: t }) === null, `${aqui}: con la clave «${clave}» y sin la modalidad publicada, no hay dos precios`);
+      }
+      okDP(DP.esLicitacionDeObra() === false && DP.dosPrecios() === null, "(1) sin nada, nada");
+      /* de dónde sale el tipo en Precios: el que mandó la tarjeta y, sin él, lo que la regla de la lista lee en el objeto. Del solo nombre de una
+         obra puede leer «servicios»: por eso ese tipo no quita los dos precios */
+      for (const [d2, es] of [[{ tipo_trabajo: "obra" }, "obra"], [{ tipo_trabajo: "suministro", objeto: "Construcción de placa huella" }, "suministro"], [{ objeto: "Construcción de placa huella en la vereda La Esperanza" }, "obra"], [{ objeto: "Suministro de mobiliario escolar" }, "suministro"],
+        [{ objeto: "Interventoría a la construcción de la vía" }, "interventoria"], [{ objeto: "LP-003-2026" }, "servicios"], [{ tipo_trabajo: "", objeto: "  " }, null], [{}, null], [undefined, null]]) okDP(DP.tipoDelProceso(d2) === es, `(1) el tipo de ${cortaDP(d2)} es «${es}» → «${DP.tipoDelProceso(d2)}»`);
+
+      /* TABLAS ROTAS. Qué campos lee de verdad los anota su propia lectura (un censo: un campo nuevo entra solo). Sin uno de los
+         que hacen el precio, o sin el día en que se hizo, no hay tabla; sin la prueba o sin lo de tres a cinco hay precios, y la frase
+         que se quedó sin su dato se calla: nunca «0 licitaciones» ni «cerraron en undefined» */
+      const leidos = new Set();
+      const espia = (o, ruta) => new Proxy(o, { get: (x, k) => { const v = x[k]; if (typeof k !== "string" || typeof v === "function") return v; const r = ruta ? `${ruta}.${k}` : k; if (v && typeof v === "object") return espia(v, r); leidos.add(r); return v; } });
+      leer(espia(MANO, ""));
+      const adorno = (h) => h.startsWith("prueba.") || h.startsWith("tres_a_cinco.");
+      okDP([...leidos].filter((h) => !adorno(h)).length >= 14 && leidos.has("generado"), `(1) los campos que hacen el precio → ${[...leidos].join(", ")}`);
+      const FRASES_CUANTAS = [d.cuantas, DE_CADA_100], FRASES_PRUEBA = [null, d.prueba, PROBADO("470"), d.prueba.replace(UNA_DE_DIEZ, "")];
+      for (const h of leidos) for (const [como, v] of [["que falta", undefined], ["en null", null], ["en texto", "texto"], ["en cero", 0], ["negativo", -5], ["que no es un número", NaN]]) {
+        const x = leer(con(h, v));
+        if (!adorno(h)) okDP(x === null, `(1) tabla con \`${h}\` ${como}: no se usa → ${cortaDP(x)}`);
+        else okDP(x && igualDP(precios(x), precios(d)) && FRASES_CUANTAS.includes(x.cuantas) && FRASES_PRUEBA.includes(x.prueba), `(1) tabla con \`${h}\` ${como}: hay precios, y ninguna frase inventa → «${x && x.cuantas}» · «${x && x.prueba}»`);
+      }
+      const ROTAS = { "de otro formato": con("formato", 2), "de otra modalidad": con("modalidad", "menor_cuantia"), "con el centro en texto": con("tres_o_mas.centro_pct.p50", "94.2"), "con el centro en 0": con("tres_o_mas.centro_pct.p50", 0), "con el centro sobre 100": con("tres_o_mas.centro_pct.p50", 101),
+        "con lo adjudicado sobre 100": con("una_o_dos.adjudicado_pct.p50", 100.01), "con conteos que no suman": con("una_o_dos.procesos", 121), "con la mitad de abajo al revés": con("tres_o_mas.centro_pct.p25", 94.3), "con la mitad de arriba al revés": con("tres_o_mas.centro_pct.p75", 94.1),
+        "con el centro por encima de lo de una o dos ofertas": tablaCon("una_o_dos.adjudicado_pct.p50", 99.5, con("tres_o_mas.centro_pct", { p25: 99.2, p50: 99.6, p75: 99.9 })), "con el centro en la mitad del presupuesto": con("tres_o_mas.centro_pct", { p25: 40, p50: 45, p75: 50 }), "con un 54,2 donde iba un 94,2": con("tres_o_mas.centro_pct", { p25: 53.5, p50: 54.2, p75: 95.1 }), "con el centro al 69,9 %, que quien la hace no cuenta": con("tres_o_mas.centro_pct", { p25: 69.9, p50: 69.9, p75: 69.9 }), "con la mitad de abajo al 69,9 %": con("tres_o_mas.centro_pct.p25", 69.9), "con 99 procesos de tres o más": con("tres_o_mas.con_centro", 99), "con 99 de una o dos": con("una_o_dos.con_precio", 99), "con medio proceso": con("tres_o_mas.con_centro", 300.5),
+        "sin una de las mitades": con("una_o_dos", undefined), "con un mes que no existe": con("adjudicadas_desde", "2026-13-01"), "con un día que no existe": con("adjudicadas_hasta", "2026-09-00"), "con un 31 de septiembre": con("adjudicadas_hasta", "2026-09-31"),
+        "de un solo día": con("adjudicadas_desde", "2026-09-29"), "de diez años": con("adjudicadas_desde", "2016-10-01"), "con las fechas al revés": con("adjudicadas_desde", "2026-10-01"), "hecha un día que no existe": con("generado", "2026-10-32"), "hecha un 31 de noviembre": con("generado", "2026-11-31"), "con adjudicaciones de después del día en que se hizo": con("generado", "2026-09-29"), "con más precios que procesos de una o dos": con("una_o_dos.con_precio", 121), "con más centros que procesos de tres o más": con("tres_o_mas.con_centro", 381), "con lo de una o dos al 98,99 %, que ya no es «casi por el presupuesto»": con("una_o_dos.adjudicado_pct.p50", 98.99), "vacía": {}, "que es una lista": [], "que es un texto": "x", "que no está": null };
+      for (const [como, t] of Object.entries(ROTAS)) okDP(leer(t) === null, () => `(1) tabla ${como}: no se usa → ${cortaDP(leer(t))}`);
+      okDP([con("tres_o_mas.con_centro", DP.MIN_PROCESOS), con("una_o_dos.adjudicado_pct.p50", 99), con("tres_o_mas.centro_pct", { p25: 70, p50: 70, p75: 70 }), con("generado", MANO.adjudicadas_hasta)].every((t) => leer(t) !== null), "(1) y con cien justos, al 99 % justo, al 70 % justo o hecha el mismo día de lo último que cuenta, sí");
+      /* …y QUIEN LLAMA SE QUEDA CON LO DE ANTES: el presupuesto menos la baja de la entidad (3 %), sin NaN ni $0 */
+      for (const [como, t] of Object.entries(ROTAS)) await conTabla(t, (m) => {
+        const p = m.pisoTecho(ePT(LIC, historia, "sin_iva", 600e6)), g = m.gananciaDeProceso(eGA(LIC, historia, "sin_iva", 600e6)), a = m.ajusteCompetitivo(eAJ(LIC, historia, "sin_iva", p.dos_precios));
+        okDP(p.dos_precios === null && g.dos_precios === null && a.dos_precios === null && [p.cifras.techo_competitivo, g.precio_esperado, a.precio_sugerido].every((x) => x === PO * 0.97) && !suciedad([p, g, a]).length,
+          `(1) con una tabla ${como}, panel, ganancia y ajuste vuelven a la baja de la entidad → ${cortaDP([p.cifras.techo_competitivo, g.precio_esperado, a.precio_sugerido, suciedad([p, g, a])])}`);
+      });
+      // una prueba con un año que no había llegado, o que se aleja tanto que no respalda nada, no se cita (los precios siguen)
+      for (const [ruta, v] of [["prueba.anio", 2090], ["prueba.tres_o_mas.error_tipico", 76]]) { const x = leer(con(ruta, v)); okDP(x && x.prueba === null && x.muchas.total === leer(MANO).muchas.total, `(1) con \`${ruta}\` en ${v}, los precios y ni una palabra de la prueba → «${x && x.prueba}»`); }
+      const r = await conTabla(ROTAS["de otro formato"], (m) => rejilla(m, LIC));
+      okDP(igualDP(r.huellas, HUELLAS_DE_ANTES.licitacion) && r.nuevos.every((x) => x == null), `(1) sin tabla legible, las ${r.n} salidas de licitación son las del árbol de antes → ${cortaDP(r.huellas)}`);
+      okDP(hoyDP.pisoTecho(ePT(LIC, historia, "sin_iva", 600e6)).dos_precios !== null, "(1) y la tabla de verdad vuelve");
+    });
+
+    /* 1 bis · LA TABLA DEL DESPLIEGUE. Se regenera cada tres meses y nadie la lee entera: aquí se comprueba lo que la pantalla da por cierto */
+    await tramoDP("(1 bis) la tabla del despliegue", async () => {
+      const DP = require("../lib/dos_precios_licitacion.js"), p = TABLA.prueba.tres_o_mas, d = DP.dosPrecios({ modalidad: LIC, tipo_trabajo: "obra", presupuesto_oficial: PO });
+      okDP(DP.tabla() !== null && d && d.muchas.pct === TABLA.tres_o_mas.centro_pct.p50 && d.pocas.pct === TABLA.una_o_dos.adjudicado_pct.p50, `(1 bis) la aplicación la lee, y de ahí salen los dos precios → ${cortaDP(d && [d.muchas.pct, d.pocas.pct])}`);
+      /* …y ENTERA: sin cualquiera de los campos que mira antes de usarla, o con él dañado, no hay tabla. Cuáles son los anota su lectura */
+      const mira = new Set();
+      const anota = (o, ruta) => new Proxy(o, { get: (x, k) => { const v = x[k]; if (typeof k !== "string" || typeof v === "function") return v; const r = ruta ? `${ruta}.${k}` : k; mira.add(r); return v && typeof v === "object" ? anota(v, r) : v; } });
+      okDP(DP.legible(anota(TABLA, "")) !== null && mira.size >= 18 && mira.has("generado"), `(1 bis) los campos que comprueba → ${[...mira].join(", ")}`);
+      for (const h of mira) for (const [como, v] of [["que falta", undefined], ["en null", null], ["en texto", "texto"], ["en cero", 0], ["negativo", -5], ["que no es un número", NaN]]) okDP(DP.legible(tablaCon(h, v)) === null, `(1 bis) la tabla de verdad con \`${h}\` ${como}: no se usa`);
+      okDP(Number.isSafeInteger(p.de) && TABLA.tres_a_cinco && TABLA.tres_a_cinco.con_precio > 0 && TABLA.tres_a_cinco.adjudicado_pct.p50 > 0, `(1 bis) trae cuántas cerraron en el año de la prueba y lo de tres a cinco ofertas → ${cortaDP([p.de, TABLA.tres_a_cinco])}`);
+      // la prueba no puede dejar por fuera las que peor salen: se compara casi todo lo que cerró
+      okDP(p.procesos >= 0.9 * p.de, `(1 bis) la prueba compara al menos nueve de cada diez de las que cerraron → ${p.procesos} de ${p.de}`);
+      okDP(d && d.prueba && d.prueba.includes(` de las ${String(p.de).replace(/\B(?=(\d{3})+$)/g, ".")} licitaciones que cerraron en ${TABLA.prueba.anio} con tres o más ofertas y ya se adjudicaron: `), `(1 bis) y la fuente lo dice → «${d && d.prueba}»`);
+      // «de» son las que cerraron y ya se adjudicaron, y así lo explica el archivo a quien lo abra
+      okDP(/adjudic/.test(TABLA.prueba.como) && TABLA.adjudicadas_hasta <= TABLA.generado, `(1 bis) y el archivo dice lo mismo, y no cuenta nada de después del día en que se hizo → «${TABLA.prueba.como}» · ${TABLA.adjudicadas_hasta} / ${TABLA.generado}`);
+    });
+
+    /* 2 · EL PANEL, con y sin historial, con el IVA de la utilidad en sus tres casos y con el mínimo a cada lado */
+    await tramoDP("(2) el panel", async () => {
+      const conv = (total, iva) => (iva === "sin_iva" ? total : total / (1 + FRAC));   // a mano: su precio dentro de lo que paga la entidad
+      const centro = TABLA.tres_o_mas.centro_pct;
+      for (const [cual, baja] of Object.entries(BAJASd)) for (const [caso, iva] of Object.entries(IVASd)) {
+        const P3 = conv(Math.round((PO * centro.p50) / 100), iva), P1 = conv(Math.round((PO * TABLA.una_o_dos.adjudicado_pct.p50) / 100), iva);
+        for (const [donde, minimo] of [["por encima de su mínimo", P3 * 0.9], ["con el primero por debajo", (P3 + P1) / 2], ["sobre el presupuesto", PO * 1.1]]) {
+          const p = hoyDP.pisoTecho(ePT(LIC, baja, iva, costoPara(minimo))), c = p.cifras, d = p.dos_precios, aqui = `(2) licitación ${cual}, IVA ${caso}, ${donde}`;
+          okDP(d && Math.abs(c.piso_rentable - minimo) < 3, `${aqui}: hay dos precios y el mínimo es el que se armó a mano → ${cortaDP([d, c.piso_rentable, minimo])}`);
+          if (!d) continue;
+          okDP(c.adjudicacion_esperada === Math.round((PO * centro.p50) / 100) && c.adjudicacion_esperada === d.muchas.total && Math.abs(c.techo_competitivo - P3) <= 1 && c.techo_competitivo === d.muchas.precio && Math.abs(c.techo_baja_pct - (100 - centro.p50)) < 1e-9,
+            `${aqui}: el techo es presupuesto × centro de la tabla, sin el IVA de la utilidad cuando cuenta → ${cortaDP([c.adjudicacion_esperada, c.techo_competitivo, P3, c.techo_baja_pct])}`);
+          okDP(Math.abs(d.pocas.precio - P1) <= 1 && d.pocas.total <= PO && d.pocas.precio <= c.precio_maximo && c.techo_competitivo < d.pocas.precio, `${aqui}: el de una o dos cabe en el presupuesto y queda por encima → ${cortaDP([d.pocas.precio, P1, c.precio_maximo])}`);
+          okDP(Math.abs(c.rango_mitad_precio.desde - conv(PO * centro.p25 / 100, iva)) <= 1 && Math.abs(c.rango_mitad_precio.hasta - conv(PO * centro.p75 / 100, iva)) <= 1 && c.rango_mitad_precio.desde <= c.techo_competitivo && c.techo_competitivo <= c.rango_mitad_precio.hasta,
+            `${aqui}: la franja de la escala es la mitad central de los centros y rodea al precio que marca → ${cortaDP(c.rango_mitad_precio)}`);
+          const conIva = iva !== "sin_iva";
+          okDP([d.muchas, d.pocas].every((x) => x.nota.endsWith(`; con el IVA de la utilidad${iva === "con_iva" ? "" : " (contado por prudencia)"}, ${copDP(x.total)}`) === conIva && (x.total > x.precio) === conIva), `${aqui}: cada precio dice cuánto es con el IVA de la utilidad, solo si cuenta → «${d.muchas.nota}»`);
+          // el hecho de la entidad se sigue publicando tal cual, y no explica el precio
+          const medida = baja === historia;
+          okDP(c.baja_esperada_pct === (medida ? 3 : null) && c.baja_p25_pct === (medida ? 1 : null) && c.baja_p75_pct === (medida ? 8 : null) && c.baja_procesos === (medida ? 12 : null), `${aqui}: la baja de la entidad es la suya, o null → ${cortaDP([c.baja_esperada_pct, c.baja_p25_pct, c.baja_p75_pct, c.baja_procesos])}`);
+          okDP({ "con historial": /quien ganó suele bajar 3 % del presupuesto oficial \(12 procesos\)/, "sin historial": /^De esta entidad no hay procesos anteriores comparables/, "con 3 procesos": /^De esta entidad solo hay 3 procesos .* y hacen falta 5/, "con la baja sin leer": /^No se pudo consultar/ }[cual].test(p.frases.baja) && !/Sin referencia/.test(p.frases.baja),
+            `${aqui}: lo que falta es el dato de la entidad, no la referencia → «${p.frases.baja}»`);
+          // «quien ganó suele bajar 3 %» al lado de «cerca del 94 %» parecía contradecirse: dice qué junta, y solo si hay baja que explicar
+          okDP(p.frases.baja.endsWith(" (12 procesos). No separa los procesos con pocas ofertas de los de muchas.") === medida && /No separa/.test(p.frases.baja) === medida, `${aqui}: la baja de la entidad dice que no separa los de pocas ofertas de los de muchas → «${p.frases.baja}»`);
+          /* la frase entera. La tarjeta dice lo que PAGA la entidad y el panel, SU precio: cada uno de los dos dice si va sin el IVA de la utilidad
+             y cuánto es con él, y solo si cuenta */
+          okDP(p.techo_es_referencia === true && p.frases.techo === `En el país, si llegan tres o más ofertas, el centro de lo que ofrecen todos suele quedar cerca de ${copDP(d.muchas.precio)}${conIva ? `, sin el IVA de la utilidad (con él, ${copDP(d.muchas.total)})` : ""}. `
+            + `Si llegan una o dos, se suele adjudicar casi por el presupuesto: ${copDP(d.pocas.precio)}${conIva ? `, también sin ese IVA (con él, ${copDP(d.pocas.total)})` : ""}. Es una referencia: en licitaciones y menores cuantías, el precio, por sí solo, apenas predice quién gana.`,
+            `${aqui}: la frase dice los dos, con tres o más habla del centro, y los dos dicen si van sin el IVA de la utilidad → «${p.frases.techo}»`);
+          if (donde === "sobre el presupuesto") okDP(p.estado === "no_presentarse_supera_presupuesto" && /^No se presente\./.test(p.veredicto), `${aqui}: el rechazo cierto sigue mandando → ${p.estado}`);
+          else {
+            okDP(p.estado === "presentarse" && p.veredicto === `Preséntese entre ${copDP(c.piso_rentable)} y ${copDP(c.precio_maximo)}.`, `${aqui}: el veredicto va de su mínimo al máximo → ${p.estado} «${p.veredicto}»`);
+            okDP(p.detalle.startsWith(`En el país${conIva ? ", sin contar el IVA de la utilidad" : ""}, con tres o más ofertas el centro de lo que ofrecen todos suele quedar cerca de ${copDP(d.muchas.precio)}; con una o dos se suele adjudicar cerca de ${copDP(d.pocas.precio)}`) && /no un requisito para ganar/.test(p.detalle)
+              && /: el primero queda por debajo de su mínimo\./.test(p.detalle) === (donde === "con el primero por debajo") && !/los dos quedan/.test(p.detalle), `${aqui}: el detalle dice los dos y cuál no le alcanza → «${p.detalle}»`);
+          }
+          okDP(/`p6dx-8zbt` y `wi7w-2nvm`/.test(p.fuentes.dos_precios || "") && p.fuentes.dos_precios.includes(d.nota) && p.fuentes.dos_precios.includes(d.prueba), `${aqui}: la fuente con su conteo y su prueba → «${p.fuentes.dos_precios}»`);
+          okDP(!suciedad(p).length, `${aqui}: sin huecos ni ceros → ${suciedad(p).join(" · ")}`);
+          anotar("panel", { ...p, cifras: null });
+        }
+      }
+      // los dos por debajo de su mínimo, que cabe en el presupuesto: con una o dos ofertas al 99 % hay sitio entre ese precio y el máximo
+      await conTabla(tablaCon("una_o_dos.adjudicado_pct.p50", 99), (m) => {
+        const p = m.pisoTecho(ePT(LIC, historia, "sin_iva", costoPara(995e6)));
+        okDP(p.estado === "presentarse" && /cerca de \$990\.000\.000: los dos quedan por debajo de su mínimo\./.test(p.detalle), `(2) con los dos por debajo de su mínimo, lo dice → «${p.detalle}»`);
+        anotar("panel", { detalle: p.detalle });
+      });
+      // sin costo o sin presupuesto no hay panel: tampoco dos precios
+      for (const [falta, mas] of [["el costo", { costo_directo: null }], ["el presupuesto", { presupuesto_oficial: null }]]) {
+        const p = hoyDP.pisoTecho(ePT(LIC, historia, null, 600e6, mas));
+        okDP(p.aplicable === false && p.dos_precios === null, `(2) sin ${falta}, el panel no da precios, y el campo va en null → ${cortaDP([p.aplicable, p.dos_precios])}`);
+      }
+    });
+
+    /* 3 · SOLO EN LA LICITACIÓN QUE SE PUBLICA COMO DE OBRA. El censo de modalidades sale de las tablas del árbol (la lista blanca, las
+       excluidas, las que SECOP II publica, las del índice de baja y las del selector) y de los tres nombres con que SECOP II publicó
+       licitaciones de 2022 a 2026, con la clase que les da la guía del proceso */
+    // a mano, sin la regla que se prueba: ¿el nombre publicado dice «obra pública»?
+    const diceObra = (m) => /obra publica/.test(String(m || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase());
+    await tramoDP("(3) el censo de modalidades", async () => {
+      const Fl = require("../lib/filtros.js"), { modalidadEnLlano } = require("../lib/guia_proceso.js");
+      const nombres = [...new Set([...Fl.MODALIDADES_COMPETITIVAS, ...Fl.MODALIDADES_EXCLUIDAS, ...Fl.MODALIDADES_SECOP_CANDIDATAS_A_EXCLUIR, ...IBd.modalidadesConocidas(), ...require("../public/filtros.js").MODALIDADES.map((m) => m.etiqueta), A_SECAS, LIC, "Licitación Pública Acuerdo Marco de Precios", null])];
+      const porClase = new Map();
+      for (const n of nombres) { const k = modalidadEnLlano(n).clave; porClase.set(k, [...(porClase.get(k) || []), n]); }
+      okDP(igualDP([...porClase.keys()].sort(), Object.keys(HUELLAS_DE_ANTES).sort()), `(3) cada clase de modalidad del árbol tiene su huella de antes → ${[...porClase.keys()].sort().join(", ")}`);
+      const deLic = porClase.get("licitacion") || [];
+      okDP(deLic.filter(diceObra).length >= 2 && deLic.filter((n) => !diceObra(n)).length >= 3, `(3) hay nombres de licitación en el censo, de los que dicen «obra pública» y de los que no → ${cortaDP(deLic)}`);
+      for (const [k, ns] of porClase) for (const n of ns) {
+        const r = rejilla(hoyDP, n);
+        if (k === "licitacion" && diceObra(n)) { okDP(r.nuevos.filter(Boolean).length === r.n - 12, `(3) «${n}»: los dos precios salen en las ${r.n - 12} que tienen con qué → ${r.nuevos.filter(Boolean).length}`); continue; }
+        okDP(r.nuevos.every((x) => x == null), `(3) «${n}» (${k}): ni un precio de las licitaciones de obra → ${cortaDP(r.nuevos.find(Boolean))}`);
+        ["el panel", "la ganancia", "el ajuste"].forEach((que, i) => okDP(r.huellas[i] === (HUELLAS_DE_ANTES[k] || [])[i], `(3) «${n}» (${k}): ${que} cambió frente al árbol de antes: era ${(HUELLAS_DE_ANTES[k] || [])[i]} y es ${r.huellas[i]}`));
+      }
+      // el campo va SIEMPRE, en null: quien lo lee no recibe `undefined`
+      const p = hoyDP.pisoTecho(ePT(MEN, historia, null, 600e6)), g = hoyDP.gananciaDeProceso(eGA(MEN, historia, null, 600e6)), a = hoyDP.ajusteCompetitivo(eAJ(MEN, historia, null)), a0 = hoyDP.ajusteCompetitivo(eAJ(MEN, null, null));
+      okDP([p, g, a, a0].every((x) => x.dos_precios === null), `(3) fuera de licitación el campo viaja en null → ${cortaDP([p, g, a, a0].map((x) => (x.dos_precios === undefined ? "falta" : x.dos_precios)))}`);
+      okDP(p.cifras.adjudicacion_esperada === PO * 0.97 && g.precio_esperado === PO * 0.97 && a.total_sugerido === PO * 0.97 && a0.aplicable === false, "(3) y en menor cuantía el precio sigue siendo el presupuesto menos la baja de la entidad");
+    });
+
+    /* 3 bis · …SEA CUAL SEA EL TIPO QUE SE LEA, menos la interventoría. Antes de publicar (28-dic-2026) mandaba el tipo de
+       trabajo, y fallaba por los dos lados: a las licitaciones de aseo, mantenimiento o concesión que la lista lee como «obra» les salía el
+       precio de las obras, y a una de cada cuatro obras de verdad se lo quitaba donde solo se tiene el nombre (Mis procesos, un borrador
+       viejo), porque ahí se lee «servicios». El censo de tipos sale de la tabla del selector */
+    await tramoDP("(3 bis) el censo de tipos de trabajo", async () => {
+      okDP(igualDP([...TIPOSd, "no_se_sabe"].sort(), Object.keys(HUELLAS_POR_TIPO).sort()), `(3 bis) cada tipo de trabajo del árbol tiene su huella de antes → ${TIPOSd.join(", ")}`);
+      const deTipo = (t) => HUELLAS_POR_TIPO[TIPOSd.includes(t) ? t : "no_se_sabe"] || [], QUE = ["el panel", "la ganancia", "el ajuste"], comoObra = rejilla(hoyDP, LIC, "obra");
+      for (const t of [...TIPOSd, null, undefined, "", "no existe"]) {
+        // publicada a secas, ni la que se lee como obra: todo sale como en el árbol de antes
+        const s = rejilla(hoyDP, A_SECAS, t === undefined ? null : t), r = rejilla(hoyDP, LIC, t === undefined ? null : t);
+        okDP(s.nuevos.every((x) => x === null), `(3 bis) «${A_SECAS}» de tipo «${t}»: ni un precio de las de obra → ${cortaDP(s.nuevos.find(Boolean))}`);
+        QUE.forEach((que, i) => okDP(s.huellas[i] === deTipo(t)[i], `(3 bis) «${A_SECAS}» de tipo «${t}»: ${que} cambió frente al árbol de antes: era ${deTipo(t)[i]} y es ${s.huellas[i]}`));
+        // publicada como de obra: los dos precios, iguales a los de «obra», salvo en la interventoría, que sale como antes
+        if (t === "consultoria") {   // lo mismo que «obra», menos en lo que le queda: a una consultoría no se le descuenta la contribución del 5 %, como siempre
+          const g = (x) => hoyDP.gananciaDeProceso(eGA(LIC, historia, "sin_iva", 600e6, { tipo_trabajo: x })), [gc, go] = [g(t), g("obra")];
+          okDP(r.huellas[0] === comoObra.huellas[0] && r.huellas[2] === comoObra.huellas[2] && r.nuevos.filter(Boolean).length === r.n - 12 && gc.precio_esperado === go.precio_esperado && gc.dos_precios.pocas.total === go.dos_precios.pocas.total && gc.contribucion_pct === 0 && go.contribucion_pct === 5, `(3 bis) «${LIC}» de tipo «${t}»: los mismos dos precios que «obra» → ${cortaDP([r.huellas, comoObra.huellas])}`);
+        } else if (conDos(t)) okDP(r.nuevos.filter(Boolean).length === r.n - 12 && igualDP(r, comoObra), `(3 bis) «${LIC}» de tipo «${t}»: lo mismo que si se leyera «obra» → ${r.nuevos.filter(Boolean).length} de ${r.n - 12} · ${cortaDP([r.huellas, comoObra.huellas])}`);
+        else {
+          okDP(r.nuevos.every((x) => x === null), `(3 bis) «${LIC}» de tipo «${t}»: ni un precio de las de obra → ${cortaDP(r.nuevos.find(Boolean))}`);
+          QUE.forEach((que, i) => okDP(r.huellas[i] === deTipo(t)[i], `(3 bis) «${LIC}» de tipo «${t}»: ${que} cambió frente al árbol de antes: era ${deTipo(t)[i]} y es ${r.huellas[i]}`));
+        }
+      }
+      // una llamada que no pase el tipo da los dos precios; la que no pase la modalidad, no: sin lo que publicó SECOP II no se sabe que sea de obra
+      const sin = (campo, o) => { const { [campo]: _x, ...x } = o; return x; }, dos = (m, campo) => [hoyDP.pisoTecho(sin(campo, ePT(m, historia, "sin_iva", 600e6))), hoyDP.gananciaDeProceso(sin(campo, eGA(m, historia, "sin_iva", 600e6)))];
+      for (const [m, campo, hay] of [[LIC, "tipo_trabajo", true], [A_SECAS, "tipo_trabajo", false], [LIC, "modalidad", false]]) {
+        const [p0, g0] = dos(m, campo);
+        okDP(!!p0.dos_precios === hay && !!g0.dos_precios === hay && p0.cifras.adjudicacion_esperada === g0.precio_esperado && (hay ? p0.cifras.adjudicacion_esperada === p0.dos_precios.muchas.total : g0.precio_esperado === PO * 0.97), `(3 bis) «${m}» sin \`${campo}\`: ${hay ? "los dos precios" : "el precio único de siempre"} → ${cortaDP([p0.cifras.adjudicacion_esperada, g0.precio_esperado, p0.dos_precios, g0.dos_precios])}`);
+      }
+
+      /* EL BORRADOR (la lista, la baja máxima y Mis procesos): la modalidad y el tipo salen de la fila. La vara es el mismo borrador sin la
+         tabla: si no se publica como de obra, ni un campo distinto */
+      const FILAS = [["Construcción de placa huella en la vereda La Esperanza", "Obra", "obra"], ["Construcción de placa huella en la vereda La Esperanza", null, "obra"], ["Suministro de mobiliario escolar", "Suministros", "suministro"], ["Prestación del servicio de vigilancia", "Prestación de servicios", "servicios"],
+        ["Interventoría a la construcción de la vía", "Interventoría", "interventoria"], ["Consultoría para los estudios y diseños de la vía", "Consultoría", "consultoria"], ["LP-003-2026", null, "servicios"], [TORRES, "Otro", "obra"]];
+      const { tipoTrabajoDe } = require("../lib/filtros_lista.js");
+      okDP(igualDP([...new Set(FILAS.map((f) => f[2]))].sort(), [...TIPOSd].sort()), `(3 bis) las filas de prueba pasan por todos los tipos → ${FILAS.map((f) => f[2]).join(", ")}`);
+      const costosB = { porProceso: new Map([["X", { id: "b", costo_directo: 600e6, total_guardado: 950e6, config: { aiu_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, modo_aiu: "aditivo", deducciones_pct: 2, variante_iva: "sin_iva" } }]]) };
+      const deBorrador = (B) => FILAS.flatMap(([nombre, contrato]) => [LIC, A_SECAS, MEN].map((m) => { const r = B.pisoTechoDeBorrador({ id_del_proceso: "X", cuantia_cop: PO, modalidad_de_contratacion: m, nombre_del_procedimiento: nombre, tipo_de_contrato: contrato }, costosB, { baja: historia }); return r && r.pt; }));
+      const conT = deBorrador(require("../lib/baja_maxima.js")), sinT = await conTabla({}, (m) => deBorrador(m.otros[0]), ["../lib/baja_maxima.js"]);
+      FILAS.forEach(([nombre, contrato, tipo], i) => {
+        const [L, S, M] = conT.slice(3 * i, 3 * i + 3), [L0, S0, M0] = sinT.slice(3 * i, 3 * i + 3), aqui = `(3 bis) el borrador de «${nombre}»${contrato ? "" : " sin tipo de contrato"}`;
+        okDP(tipoTrabajoDe({ nombre_del_procedimiento: nombre, tipo_de_contrato: contrato }) === tipo, `${aqui}: la regla de la lista lo lee como ${tipo}`);
+        okDP(L && L0 && L0.dos_precios === null && L0.cifras.adjudicacion_esperada === PO * 0.97, `${aqui}: sin tabla, el precio único → ${cortaDP(L0 && L0.cifras.adjudicacion_esperada)}`);
+        okDP(conDos(tipo) ? L.dos_precios && L.cifras.techo_competitivo === L.dos_precios.muchas.precio && L.dos_precios.muchas.pct === TABLA.tres_o_mas.centro_pct.p50 : igualDP(L, L0), `${aqui}: publicada como licitación de obra, ${conDos(tipo) ? "los dos precios" : "ni un campo distinto"} → ${cortaDP([L.dos_precios, L.cifras.techo_competitivo])}`);
+        for (const [cual, x, x0] of [["como licitación a secas", S, S0], ["en menor cuantía", M, M0]]) okDP(x && x.dos_precios === null && igualDP(x, x0), `${aqui}: ${cual}, igual que siempre → ${cortaDP(x && [x.dos_precios, x.cifras.techo_competitivo])}`);
+      });
+    });
+
+    /* 4 · LO QUE LE QUEDA: la cifra va con el precio de tres o más, y la de una o dos viaja al lado con el mismo costo */
+    await tramoDP("(4) lo que le queda", async () => {
+      const cuatro = (x) => [x.valor, x.peor, x.mejor, x.veredicto];
+      const tabla = (x) => Math.round((PO * x) / 100), T3 = tabla(TABLA.tres_o_mas.centro_pct.p50), T1 = tabla(TABLA.una_o_dos.adjudicado_pct.p50);
+      const signos = new Set();
+      /* los costos salen de la tabla: uno a cada lado de los cuatro cortes (deja, depende o pierde, a cada precio), para que las cinco
+         combinaciones se prueben con esta tabla y con la siguiente */
+      const costosDe = (iva) => {
+        const c = [T3, T1].flatMap((t) => [1.15, 1.1].map((k) => ((iva === "sin_iva" ? t : t / (1 + FRAC)) * 0.93) / k)).sort((x, y) => x - y), medio = (i) => (c[i] + c[i + 1]) / 2;
+        return [c[0] * 0.8, c[0] - 1e6, medio(0), medio(1), medio(2), c[3] + 1e6, c[3] * 1.1].map(Math.round);
+      };
+      for (const [cual, baja] of Object.entries(BAJASd)) for (const [caso, iva] of Object.entries(IVASd)) for (const cd of costosDe(iva)) {
+        const g = hoyDP.gananciaDeProceso(eGA(LIC, baja, iva, cd)), p = hoyDP.pisoTecho(ePT(LIC, baja, iva, cd)), d = g.dos_precios, aqui = `(4) licitación ${cual}, IVA ${caso}, costo ${Math.round(cd / 1e6)} M`;
+        okDP(d && g.motivo === null && g.precio_esperado === T3 && d.muchas.total === T3 && d.pocas.total === T1 && g.origen_precio === "mercado", `${aqui}: la cuenta va con el precio de tres o más → ${cortaDP([g.motivo, g.precio_esperado, T3, d])}`);
+        if (!d) continue;
+        okDP(g.precio_esperado - g.iva_utilidad.valor - g.descuentos - g.costo_sin_ganancia === g.valor && g.costo_sin_ganancia === p.cifras.costo_sin_utilidad, `${aqui}: la resta cuadra al peso y el costo es el del panel → ${cortaDP([g.precio_esperado, g.iva_utilidad.valor, g.descuentos, g.costo_sin_ganancia, g.valor])}`);
+        /* si su mínimo cabe en el presupuesto viaja también lo de una o dos ofertas; si no, no viaja ni su cifra ni su frase: «le
+           quedarían $26 M» no puede ir junto a «una oferta así se rechaza» */
+        const cabe = p.cifras.piso_rentable <= p.cifras.precio_maximo, aMano = (total) => (iva === "sin_iva" ? total : total / (1 + FRAC)) * 0.93 - cd * 1.15, corte = p.cifras.piso_sin_utilidad;
+        /* las dos, por OTRO camino: la cuenta de siempre en una modalidad de un solo precio, con ese total por presupuesto y una entidad
+           que no baja; y a mano, con 7 % de descuentos y el costo con administración e imprevistos */
+        const espejo = (total) => cuatro(hoyDP.gananciaDeProceso(eGA(MEN, { ...historia, baja_mediana: 0 }, iva, cd, { presupuesto_oficial: total })));
+        okDP(igualDP(cuatro(g), espejo(T3)) && igualDP(cuatro(d.pocas), cabe ? espejo(T1) : [null, null, null, null]), `${aqui}: los dos resultados son los de la cuenta de siempre a ese precio, y el de una o dos falta si su mínimo no cabe (${cabe ? "cabe" : "no cabe"}) → ${cortaDP([cuatro(g), espejo(T3), cuatro(d.pocas), espejo(T1)])}`);
+        okDP(Math.abs(g.valor - aMano(T3)) <= 3 && (!cabe || (Math.abs(d.pocas.valor - aMano(T1)) <= 3 && Math.abs(d.pocas.mejor - d.pocas.peor - cd * 0.05) <= 1)), `${aqui}: y los de la cuenta a mano → ${cortaDP([d.pocas.valor, aMano(T1), g.valor, aMano(T3)])}`);
+        // el signo es el del panel, en los dos precios
+        okDP((g.valor > 0) === (p.dos_precios.muchas.precio > corte) && (!cabe || (d.pocas.valor > 0) === (p.dos_precios.pocas.precio > corte)), `${aqui}: deja plata donde el panel dice que cubre su costo → ${cortaDP([g.valor, d.pocas.valor, corte])}`);
+        // la frase de una o dos, con las cifras publicadas
+        const dice = d.pocas.veredicto === "deja" ? `le quedarían ${copDP(d.pocas.valor)} como mínimo.` : d.pocas.veredicto === "depende" ? `podría dejarle hasta ${copDP(d.pocas.mejor)} o costarle ${copDP(-d.pocas.peor)}.` : `perdería ${copDP(-d.pocas.mejor)} aun en el mejor de los casos.`;
+        okDP(d.frase === (cabe ? `Si llegan una o dos ofertas se suele adjudicar casi por el presupuesto, ${copDP(T1)}: ahí ${dice}` : null), `${aqui}: la frase de una o dos → «${d.frase}» (${cabe ? dice : "callada"})`);
+        okDP(["muchas", "pocas"].every((k) => d[k].corto === p.dos_precios[k].corto) && d.cuantas === p.dos_precios.cuantas && d.nota === p.dos_precios.nota, `${aqui}: con los mismos textos del panel → ${cortaDP([d.muchas.corto, d.pocas.corto, d.cuantas, d.nota])}`);
+        okDP(d.muchas.que_es === p.dos_precios.muchas.que_es && d.pocas.que_es === p.dos_precios.pocas.que_es && g.frase.includes(d.muchas.que_es) && !/adjudic/i.test(g.frase) && !g.supuestos.some((s) => /No hay historial/.test(s)), `${aqui}: la cuenta dice que ese precio es el centro de las ofertas, no uno al que se adjudique, y ningún supuesto pone el presupuesto oficial como precio → «${g.frase}» · ${cortaDP(g.supuestos)}`);
+        okDP(p.fuentes.dos_precios && g.fuentes.precio === p.fuentes.dos_precios && !/Sin referencia/.test(g.baja_frase) && (baja !== null || g.baja_frase === p.frases.baja), `${aqui}: la fuente de ese precio es la del panel, y sin historial falta el dato de la entidad, no la referencia → «${g.fuentes.precio}» · «${g.baja_frase}»`);
+        okDP(g.baja_aplicada_pct === (baja === historia ? 3 : null) && g.baja_procesos === (baja === historia ? 12 : null), `${aqui}: la baja publicada es la de la entidad → ${cortaDP([g.baja_aplicada_pct, g.baja_procesos])}`);
+        okDP(!suciedad(g).length, `${aqui}: sin huecos ni ceros → ${suciedad(g).join(" · ")}`);
+        signos.add(`${g.veredicto}/${cabe ? d.pocas.veredicto : espejo(T1)[3]}`); if (!cabe) signos.add("no cabe");
+        anotar("ganancia", { frase: g.frase, dos: d, supuestos: g.supuestos, cota: g.cota_superior_por, precio: g.fuentes.precio, baja: g.baja_frase });
+      }
+      okDP(["deja/deja", "pierde/pierde"].every((s) => signos.has(s)) && signos.has("no cabe") && signos.size === 6, `(4) la rejilla de costos pasa por las cinco combinaciones, y por un mínimo que no cabe → ${[...signos].join(", ")}`);
+      // los tres finales de la frase, con sitio entre el precio de una o dos (99 %) y el máximo: sin utilidad, el mínimo es el costo
+      await conTabla(tablaCon("una_o_dos.adjudicado_pct.p50", 99), (m) => {
+        for (const [ver, i, cd, fin] of [["deja", 5, 600e6, /ahí le quedarían \$[\d.]+ como mínimo\.$/], ["depende", 5, (995e6 * 0.93) / 1.15, /ahí podría dejarle hasta \$[\d.]+ o costarle \$[\d.]+\.$/], ["pierde", 0, (995e6 * 0.93) / 1.1, /ahí perdería \$[\d.]+ aun en el mejor de los casos\.$/]]) {
+          const g = m.gananciaDeProceso(eGA(LIC, null, "sin_iva", Math.round(cd), { aiu: { ...AIUd, imprevistos_pct: i, utilidad_pct: 0 } }));
+          okDP(g.dos_precios.pocas.veredicto === ver && fin.test(g.dos_precios.frase || ""), `(4) con una o dos ofertas «${ver}» → «${g.dos_precios.frase}»`);
+          anotar("ganancia", { frase: g.dos_precios.frase });
+        }
+      });
+      /* se pierde con tres o más y no con una o dos, y su mínimo cabe (sin imprevistos ni utilidad, el mínimo es el costo): es una pérdida
+         al precio de REFERENCIA, y la frase dice cuál es, sin llamarlo «al que se suele adjudicar» */
+      const sinColchon = { aiu: { ...AIUd, imprevistos_pct: 0, utilidad_pct: 0 } }, gP = hoyDP.gananciaDeProceso(eGA(LIC, historia, "sin_iva", Math.round((((T3 + T1) / 2) * 0.93) / 1.1), sinColchon));
+      okDP(gP.veredicto === "pierde" && gP.perdida_al_precio_de_referencia === true && gP.frase.startsWith(`Con ${gP.dos_precios.muchas.que_es}, ${copDP(T3)}`) && !/adjudic/i.test(gP.frase) && gP.dos_precios.pocas.veredicto === "deja", `(4) la pérdida al precio de referencia dice cuál es → ${gP.veredicto} «${gP.frase}» · «${gP.dos_precios.frase}»`);
+      anotar("ganancia", { frase: gP.frase, dos: gP.dos_precios });
+      // sin el costo medido no hay cuenta de una o dos: saldría como ganancia de un costo que nadie calculó. Tampoco cuando el mínimo cabría
+      const g0 = hoyDP.gananciaDeProceso(eGA(LIC, null, null, null)), g00 = hoyDP.gananciaDeProceso(eGA(LIC, null, "sin_iva", null, { contribucion_en_administracion: true, deducciones_pct: 0 }));
+      okDP(g00.base !== "apu" && g00.dos_precios && igualDP(cuatro(g00.dos_precios.pocas), [null, null, null, null]) && g00.dos_precios.frase === null, `(4) sin costo y sin descuentos, tampoco → ${cortaDP(g00.dos_precios)}`);
+      okDP(g0.base !== "apu" && g0.precio_esperado === T3 && igualDP(cuatro(g0.dos_precios.pocas), [null, null, null, null]) && g0.dos_precios.frase === null && g0.dos_precios.pocas.total === T1, `(4) sin costo, los dos precios y ninguna cuenta de una o dos → ${cortaDP(g0.dos_precios)}`);
+      anotar("ganancia", { frase: g0.frase, supuestos: g0.supuestos });
+      // la baja sin leer deja sin cifra a las demás, no a licitación
+      const sinLeer = hoyDP.gananciaDeProceso(eGA(MEN, IBd.SIN_LECTURA_BAJA, null, 600e6));
+      okDP(sinLeer.motivo === "no_se_leyo_baja" && sinLeer.valor === null && sinLeer.precio_esperado === null && sinLeer.dos_precios === null, `(4) en menor cuantía, sin poder leer la baja sigue sin haber cifra → ${cortaDP([sinLeer.motivo, sinLeer.valor])}`);
+    });
+
+    /* 5 · EL AJUSTE DE PRECIOS: tres renglones más abajo del panel, el mismo precio (la identidad de siempre) */
+    await tramoDP("(5) el ajuste", async () => {
+      okDP(Math.abs(GANd.fraccionIvaUtilidad(10, 5, 5, "aditivo") - FRAC) < 1e-12, "(5) la fracción del IVA de la utilidad, a mano, es la de la regla");
+      for (const [cual, baja] of Object.entries(BAJASd)) for (const [caso, iva] of Object.entries(IVASd)) {
+        const p = hoyDP.pisoTecho(ePT(LIC, baja, iva, 600e6)), a = hoyDP.ajusteCompetitivo(eAJ(LIC, baja, iva, p.dos_precios)), aqui = `(5) licitación ${cual}, IVA ${caso}`;
+        okDP(a.aplicable === true && a.precio_sugerido === p.cifras.techo_competitivo && a.total_sugerido === p.cifras.adjudicacion_esperada && p.dos_precios !== null && a.dos_precios === p.dos_precios, `${aqui}: el precio del ajuste es el techo del panel, y los dos precios son los MISMOS que calculó el panel → ${cortaDP([a.aplicable, a.precio_sugerido, p.cifras.techo_competitivo, a.dos_precios === p.dos_precios])}`);
+        okDP(p.dos_precios && a.rotulo_precio === p.dos_precios.muchas.rotulo && !/sugerido/i.test(a.rotulo_precio), `${aqui}: y su rótulo no lo llama sugerencia → «${a.rotulo_precio}»`);
+        const suya = [a.baja_mediana_pct, a.baja_p25, a.baja_p75, a.procesos_contados, a.granularidad_utilizada];
+        okDP(igualDP(suya, baja === historia ? [3, 1, 8, 12, "entidad"] : [null, null, null, cual === "con 3 procesos" ? 3 : null, null]), `${aqui}: la baja de la entidad es la suya, o null, jamás 0 → ${cortaDP(suya)}`);
+        okDP(p.dos_precios && Math.abs(a.factor - p.dos_precios.muchas.pct / 100) < 1e-9, `${aqui}: y el factor es el de ese precio → ${a.factor}`);
+        okDP(!suciedad(a).length, `${aqui}: sin huecos ni ceros → ${suciedad(a).join(" · ")}`);
+        // son cifras del país: «los que ganaron aquí» sería de otra cuenta
+        okDP(a.mensaje.includes(p.dos_precios.cuantas) && a.mensaje.includes(p.dos_precios.nota) && /Estas cifras se cuentan en todo el país, no en esta entidad, y no dicen hasta dónde bajar/.test(a.mensaje) && !/Esta cifra dice cuánto bajaron los que ganaron aquí/.test(a.mensaje), `${aqui}: el mensaje dice de dónde salen las cifras → «${a.mensaje}»`);
+        anotar("ajuste", { rotulo: a.rotulo_precio, mensaje: a.mensaje, dos: a.dos_precios });
+      }
+      /* el ajuste no saca la cuenta otra vez: usa lo que le pasan. Con un objeto ajeno dice esas cifras; sin él, ni un campo distinto del
+         árbol de antes, aunque sea licitación de obra */
+      const ajeno = { muchas: { rotulo: "Rótulo ajeno", pct: 80, total: 123456789, precio: 111111111 }, pocas: {}, cuantas: "Cuántas.", nota: "Nota." }, x = hoyDP.ajusteCompetitivo(eAJ(LIC, historia, "con_iva", ajeno));
+      okDP(igualDP([x.precio_sugerido, x.total_sugerido, x.factor, x.rotulo_precio], [111111111, 123456789, 0.8, "Rótulo ajeno"]) && x.dos_precios === ajeno, `(5) el ajuste dice lo que calculó el panel, no una segunda cuenta → ${cortaDP([x.precio_sugerido, x.total_sugerido, x.factor, x.rotulo_precio])}`);
+      const solos = Object.values(BAJASd).flatMap((baja) => Object.values(IVASd).map((iva) => { const { dos_precios: d, ...resto } = hoyDP.ajusteCompetitivo(eAJ(LIC, baja, iva)); return [d, resto]; }));
+      okDP(solos.every(([d]) => d === null) && huellaDe(solos.map(([, r]) => r)) === HUELLAS_DE_ANTES.licitacion[2], `(5) sin los dos precios del panel, el ajuste de antes: era ${HUELLAS_DE_ANTES.licitacion[2]} y es ${huellaDe(solos.map(([, r]) => r))}`);
+    });
+    /* 6 · LA LISTA Y LAS DEMÁS RUTAS, con el servicio REAL: una licitación de obra, otra publicada a secas (las torres de comunicaciones)
+       y una menor cuantía de la misma entidad, las tres de 1.000 M y con su costo guardado; la entidad bajó 2 % en sus adjudicados. Con el
+       precio de antes la licitación de obra iba primera en los dos órdenes; con el de tres o más ofertas, va segunda. La que se publica a
+       secas sigue como estaba. Al final, cada proceso se le pregunta a todas las rutas: ninguna puede decir otra cosa que la tarjeta */
+    await tramoDP("(6) la lista", async () => {
+      const mockDP = crearMockUpstash(), puertoDP = await escuchar(mockDP.server), urlSuiteDP = process.env.UPSTASH_REDIS_REST_URL;
+      process.env.UPSTASH_REDIS_REST_URL = `http://127.0.0.1:${puertoDP}`;
+      try {
+        const rD = crearRedis({}), { escribirChunks, escribirJSON } = require("../lib/almacen.js"), { repartirDelta } = require("../lib/proyeccion.js");
+        const dia = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10);
+        const fila = (id, modalidad, nombre, mas) => ({ ":id": `dp-${id}`, ":updated_at": new Date().toISOString(), id_del_proceso: `CO1.REQ.${id}`, entidad: "ALCALDÍA DE IBAGUÉ", nit_entidad: "800113389", departamento_entidad: "Tolima", ciudad_entidad: "IBAGUÉ",
+          modalidad_de_contratacion: modalidad, estado_del_procedimiento: "Publicado", fase: "Presentación de oferta", fecha_de_publicacion_del: `${dia(-3)}T00:00:00.000`, fecha_de_recepcion_de: `${dia(20)}T17:00:00.000`, precio_base: String(PO),
+          nombre_del_procedimiento: nombre, descripci_n_del_procedimiento: "Obra civil de pavimentación rural", codigo_principal_de_categoria: "V1.72141000", tipo_de_contrato: "Obra", duracion: "3", unidad_de_duracion: "Meses",
+          urlproceso: { url: `https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=CO1.NTC.${id}` }, ...mas });
+        const adjudicadas = [LIC, MEN].flatMap((m, j) => [1, 2, 3, 4, 5, 6].map((i) => { const mes = `2026-${String(i).padStart(2, "0")}`;
+          return fila(`DPH${j}${i}`, m, `Construcción de placa huella ${j}${i}`, { estado_del_procedimiento: "Adjudicado", adjudicado: "Si", respuestas_al_procedimiento: "4", fecha_de_publicacion_del: `${mes}-01T00:00:00.000`, fecha_de_recepcion_de: `${mes}-10T17:00:00.000`,
+            fecha_adjudicacion: `${mes}-18T00:00:00.000`, valor_total_adjudicacion: "980000000", nombre_del_proveedor: `CONSTRUCTORA ${i} SAS`, nit_del_proveedor_adjudicado: `90000000${i}` }); }));
+        const IDL = "CO1.REQ.DPLIC", IDM = "CO1.REQ.DPMEN", IDS = "CO1.REQ.DPSEC", IDN = "CO1.REQ.DPNOM", IDI = "CO1.REQ.DPINT";
+        const ABIERTAS = [fila("DPLIC", LIC, "Construcción de la placa huella de la vereda La Esperanza"), fila("DPMEN", MEN, "Mejoramiento de la vía terciaria del corregimiento El Totumo"),
+          fila("DPSEC", A_SECAS, TORRES, { descripci_n_del_procedimiento: TORRES, tipo_de_contrato: "Otro" }),
+          // una obra cuyo nombre no dice nada: con la fila entera se lee «obra» y con solo el nombre (la foto de Mis procesos), «servicios»
+          fila("DPNOM", LIC, "LP-003-2026", { descripci_n_del_procedimiento: "Construcción de la placa huella de la vereda El Palmar" }),
+          fila("DPINT", LIC, "Interventoría a la construcción de la placa huella de la vereda El Palmar", { descripci_n_del_procedimiento: "Interventoría técnica, administrativa y financiera a la construcción de la placa huella", tipo_de_contrato: "Interventoría" })];
+        const rep = repartirDelta([...ABIERTAS, ...adjudicadas]);
+        const guardarFilas = (fs2, clave) => { const m = new Map(); for (const f of fs2) { const mes = String(f.fecha_de_publicacion_del).slice(0, 7); m.set(mes, [...(m.get(mes) || []), { ...f, _k: f._k || f.id_del_proceso }]); } return Promise.all([...m].map(([mes, x]) => escribirChunks(rD, (i) => clave(mes, i), 0, x))); };
+        await guardarFilas(rep.activo.filter((f) => f.proceso_abierto), CLAVES.chunk);
+        await guardarFilas(rep.historico, CLAVES.histChunk);
+        const ahora = new Date().toISOString();
+        await escribirJSON(rD, CLAVES.meta, { last_sync: ahora, last_full: ahora });
+        const sembrar = async (id, minimo) => {
+          const cd = costoPara(minimo), g = await invocarPost(require("../lib/handlers/apu/editor.js"), "/api/apu/guardar", { perfil: "juntos", nombre: `dos precios ${id}`, id_proceso: id, items: [{ descripcion: "x", unidad: "m", cantidad: 1, precio_manual: cd }],
+            config: { aiu_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, modo_aiu: "aditivo", deducciones_pct: 2, variante_iva: "sin_iva" }, total: Math.round(cd * 1.2), costo_directo: cd }, CAB_TOKEN);
+          if (g.status !== 200) throw new Error(`el borrador de ${id} no se guardó: ${cortaDP(g.cuerpo)}`);
+        };
+        /* el mínimo de la licitación queda un poco por debajo del de la menor cuantía: menos que lo que baja su precio de referencia al
+           pasar de lo que adjudica su entidad (98 %) al de tres o más. Por eso el orden se da la vuelta, con esta tabla y con la siguiente */
+        const T3 = Math.round((PO * TABLA.tres_o_mas.centro_pct.p50) / 100), minimoM = 720e6, minimoL = minimoM - (PO * 0.98 - T3) / 2;
+        const minimoS = 900e6;
+        await sembrar(IDL, minimoL); await sembrar(IDM, minimoM); for (const id of [IDS, IDN, IDI]) await sembrar(id, minimoS);
+        const listar = async (orden) => { const r = await invocar(oportunidades, `/api/oportunidades?perfil=juntos&por_pagina=50&ordenar_por=${orden}`, CAB_TOKEN); const fs2 = r.cuerpo.resultados || []; return { c: r.cuerpo, ids: fs2.map((f) => f.id_del_proceso), L: fs2.find((f) => f.id_del_proceso === IDL) || {}, M: fs2.find((f) => f.id_del_proceso === IDM) || {}, S: fs2.find((f) => f.id_del_proceso === IDS) || {} }; };
+        // sin índice de baja la entidad no tiene historial: la licitación ya tiene su recorrido, la menor cuantía no
+        const s0 = await listar("margen"), m0 = s0.L.margen_estimado || {}, n0 = s0.M.margen_estimado || {}, q0 = s0.S.margen_estimado || {};
+        okDP(m0.techo === T3 && m0.valor === T3 - m0.piso && m0.con_tres_o_mas === true && m0.techo_es_referencia === true && m0.donde === "el país", `(6) sin historial, la licitación de obra tiene recorrido con el precio de tres o más, y dice que es del país → ${cortaDP(m0)}`);
+        okDP([n0, q0].every((x) => x.valor === null && /no hay techo de mercado/.test(x.motivo || "")), `(6) y la menor cuantía y la licitación publicada a secas siguen sin él, con su motivo → ${cortaDP([n0, q0])}`);
+        await IBd.construirIndiceBaja(rD, { presupuestoMs: 60000 });
+        // la meta en caché se refresca por su sello: una fecha nueva obliga a releer
+        const metaB = JSON.parse(await rD.get(CLAVES.indiceBajaMeta)); metaB.generado = new Date(Date.now() + 5000).toISOString(); await escribirJSON(rD, CLAVES.indiceBajaMeta, metaB);
+        const s1 = await listar("margen"), m1 = s1.L.margen_estimado || {}, n1 = s1.M.margen_estimado || {}, q1 = s1.S.margen_estimado || {};
+        okDP(s1.L.baja_mercado && s1.L.baja_mercado.baja_mediana === 2 && s1.M.baja_mercado.baja_mediana === 2, `(6) el historial sembrado: 2 % en las dos → ${cortaDP([s1.L.baja_mercado, s1.M.baja_mercado])}`);
+        okDP(m1.techo === T3 && m1.valor === T3 - m1.piso && m1.con_tres_o_mas === true && m1.donde === "el país" && Math.abs(m1.piso - minimoL) < 3, `(6) el recorrido de la licitación de obra llega hasta el precio de tres o más, contado en el país → ${cortaDP(m1)}`);
+        for (const [cual, f, x, minimo] of [["la menor cuantía", s1.M, n1, minimoM], ["la licitación publicada a secas", s1.S, q1, minimoS]]) okDP(x.techo === PO * 0.98 && x.con_tres_o_mas === false && x.donde === IBd.dondeSeMidio(f.baja_mercado.granularidad_utilizada) && x.donde !== "el país" && Math.abs(x.piso - minimo) < 3, `(6) el de ${cual}, hasta lo que adjudica su entidad, con su lugar, y el campo en \`false\` → ${cortaDP(x)}`);
+        const antesPrimero = PO * 0.98 - m1.piso > n1.valor;
+        okDP(s1.c.ordenado_por === "margen" && antesPrimero && igualDP(s1.ids.slice(0, 2), [IDM, IDL]), `(6) «Más recorrido de precio»: con el precio de antes iba primero la licitación (${antesPrimero}); ahora, la menor cuantía → ${cortaDP(s1.ids)}`);
+        const s2 = await listar("ganancia"), gL = s2.L.ganancia || {}, gM = s2.M.ganancia || {}, gS = s2.S.ganancia || {};
+        okDP(gL.precio_esperado === T3 && gL.dos_precios && gL.dos_precios.pocas.valor > gL.valor && gM.precio_esperado === PO * 0.98 && gM.dos_precios === null, `(6) la ganancia de cada fila va con su precio → ${cortaDP([gL.precio_esperado, gL.dos_precios && gL.dos_precios.pocas, gM.precio_esperado, gM.dos_precios])}`);
+        // en la misma tarjeta, el recorrido y lo que deja hablan del mismo precio: el de obra en los dos, o en ninguno
+        for (const [cual, x, g] of [["la licitación de obra", m1, gL], ["la licitación publicada a secas", q1, gS], ["la menor cuantía", n1, gM]]) okDP(g.precio_esperado === x.techo && !!g.dos_precios === x.con_tres_o_mas && g.dos_precios !== undefined, `(6) ${cual}: el recorrido y lo que deja son del mismo precio → ${cortaDP([g.precio_esperado, x.techo, !!g.dos_precios, x.con_tres_o_mas])}`);
+        /* lo que habría dado la licitación con el precio de antes: la misma función con una baja de 2 % en menor cuantía, y su misma opción de ganar */
+        const deAntes = hoyDP.gananciaDeProceso({ presupuesto_oficial: PO, tipo_trabajo: "obra", baja: { ...historia, baja_mediana: 2 }, costo_directo: gL.costo_directo, borrador: "b", aiu: AIUd, aiu_origen: "suyo", deducciones_pct: 2, variante_iva: "sin_iva", modalidad: MEN, p_ganar: gL.valor ? gL.por_intento / gL.valor : null });
+        okDP(s2.c.ordenado_por === "ganancia" && gL.por_intento < gM.por_intento && deAntes.por_intento > gM.por_intento && igualDP(s2.ids.slice(0, 2), [IDM, IDL]), `(6) «Lo que más deja»: antes ${deAntes.por_intento} contra ${gM.por_intento}, primera la licitación; ahora ${gL.por_intento}, segunda → ${cortaDP(s2.ids)}`);
+        /* y en PRECIOS, por el servicio: manda la modalidad publicada, y el tipo —el que mandó la tarjeta o, sin él, el que se lee en el objeto—
+           solo quita en la interventoría. Si no hay dos precios, la respuesta ENTERA es la que da el servicio sin la tabla */
+        const pedirR = async (modalidad, mas, handler = require("../lib/handlers/apu/editor.js")) => invocar(handler, "/api/apu/rentabilidad", CAB_TOKEN, { metodo: "POST", body: { items: [{ descripcion: "x", unidad: "m", cantidad: 1, precio_manual: 600e6 }], config: { aiu_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, modo_aiu: "aditivo", deducciones_pct: 2, variante_iva: "con_iva" },
+          entidad: "ALCALDÍA DE IBAGUÉ", entidad_nit: "800113389", departamento: "Tolima", unspsc: "V1.72141000", cuantia: PO, plazo_meses: 3, modalidad, tipo_trabajo: "obra", ...mas } });
+        const sinIndice = { entidad: "ALCALDÍA QUE NO ESTÁ EN NINGÚN ÍNDICE", entidad_nit: "", departamento: "Vaupés" }, deObra = "Construcción de la placa huella de la vereda La Esperanza";
+        const CASOS = [["licitación con historial", LIC, {}, true], ["licitación sin historial", LIC, sinIndice, true], ["licitación sin tipo y con objeto de obra", LIC, { tipo_trabajo: "", objeto: deObra }, true], ["menor cuantía", MEN, {}, false],
+          ["licitación sin tipo ni objeto", LIC, { tipo_trabajo: "" }, true], ["licitación sin tipo y con un nombre que no dice nada", LIC, { tipo_trabajo: "", objeto: "LP-003-2026" }, true], ["licitación sin tipo y con objeto de interventoría", LIC, { tipo_trabajo: "", objeto: "Interventoría a la construcción de la vía" }, false],
+          ["licitación a secas, de tipo obra", A_SECAS, { objeto: deObra }, false], ["licitación a secas, sin tipo y con objeto de obra", A_SECAS, { tipo_trabajo: "", objeto: TORRES }, false], ["licitación a secas, sin tipo ni objeto", A_SECAS, { tipo_trabajo: "" }, false], ["un proceso sin modalidad, de tipo obra", "", { objeto: deObra }, false],
+          ...TIPOSd.filter((t) => t !== "obra").map((t) => [`licitación de tipo «${t}» aunque el objeto hable de obra`, LIC, { tipo_trabajo: t, objeto: deObra }, conDos(t)])];
+        for (const [cual, modalidad, mas, hay] of CASOS) {
+          const r = await pedirR(modalidad, mas), c = porServicio[cual] = r.cuerpo || {}, p = c.piso_techo || { cifras: {} }, a = c.ajuste_competitivo || {}, medida = mas === sinIndice ? null : 2;
+          okDP(r.status === 200 && a.aplicable === true && a.precio_sugerido === p.cifras.techo_competitivo && a.total_sugerido === p.cifras.adjudicacion_esperada && a.total_sugerido === (hay ? T3 : PO * 0.98) && a.baja_mediana_pct === medida && p.cifras.baja_esperada_pct === medida,
+            `(6) Precios, ${cual}: el panel y el ajuste dan el mismo precio, ${hay ? "el de tres o más" : "el de su entidad"}, y la baja es la de la entidad (${medida}) → ${cortaDP([r.status, a.precio_sugerido, p.cifras.techo_competitivo, a.total_sugerido, a.baja_mediana_pct, p.cifras.baja_esperada_pct])}`);
+          okDP(hay ? !!p.dos_precios && igualDP(a.dos_precios, p.dos_precios) : a.dos_precios === null && p.dos_precios === null, `(6) Precios, ${cual}: ${hay ? "los dos precios, iguales en los dos sitios" : "sin los dos precios"} → ${cortaDP([a.dos_precios, p.dos_precios])}`);
+          const como = c.como_leerlo || {};
+          okDP(/dos precios/.test(como.piso_techo || "") === hay && /todo el país/.test(como.precio || "") === hay, `(6) Precios, ${cual}: «cómo leerlo» ${hay ? "habla" : "no habla"} de los dos precios → «${como.piso_techo}» · «${como.precio}»`);
+          okDP(!suciedad([p, a]).length, `(6) Precios, ${cual}: sin huecos ni ceros → ${suciedad([p, a]).join(" · ")}`);
+          if (hay) { anotar("servicio", { ajuste: a.mensaje, piso_techo: String(como.piso_techo).slice(String(como.piso_techo).indexOf("En licitación de obra")), precio: como.precio, detalle: p.detalle, techo: p.frases && p.frases.techo }); continue; }
+          const sinTabla = await conTabla({}, (m) => pedirR(modalidad, mas, m.otros[0]), ["../lib/handlers/apu/editor.js"]);
+          okDP(igualDP(c, sinTabla.cuerpo), () => `(6) Precios, ${cual}: ni un campo distinto del servicio sin la tabla → ${cortaDP(Object.keys(c).filter((k) => !igualDP(c[k], sinTabla.cuerpo[k])))}`);
+        }
+        /* EL MISMO PROCESO DICE LO MISMO EN TODAS LAS RUTAS. A cada una el proceso le llega distinto: a la tarjeta, la fila entera; a Precios, lo que
+           mande quien lo abre (la tarjeta, Mis procesos, un borrador sin tipo); a la consulta del grupo, la modalidad y el objeto en la dirección;
+           y al expediente, la fila o, si el proceso ya no está en la lista, la foto, que del objeto solo tiene el nombre. Si una mirara lo que
+           publicó SECOP II y otra el tipo que se lee, el mismo proceso tendría dos precios aquí y uno allá: pasaba en una de cada cuatro obras */
+        const routerApu = require("../api/apu.js"), Gd6 = require("../lib/grupo_ofertas.js"), POR_RUTAS = [["la licitación de obra", IDL, true], ["una licitación de obra cuyo nombre no dice nada", IDN, true], ["el mantenimiento de torres, publicado a secas", IDS, false], ["una interventoría publicada como obra", IDI, false], ["la menor cuantía", IDM, false]];
+        const TODAS = ["../lib/baja_maxima.js", "../lib/handlers/procesos/listar.js", "../lib/handlers/apu/editor.js", "../lib/handlers/perfil/seguimiento.js"], sinLista = (id) => `${id}F`;
+        const grupoDe = JSON.stringify({ procesos: [1, 2, 3, 4, 5, 6].map((i) => ({ id: `P${i}`, ofertas_pct: [93, 94, 95, 96 + i / 10] })), adjudicados: [...[1, 2, 3, 4, 5, 6].map(() => [99.9, 2]), ...[1, 2, 3, 4, 5, 6, 7].map(() => [95, 6])] });
+        for (const m of [LIC, A_SECAS, MEN]) await rD.set(Gd6.clave("800113389", m.trim().toLowerCase().replace(/[^a-z]+/g, "_").slice(0, 40)), grupoDe);
+        for (const f of ABIERTAS) {   // guardado en Mis procesos dos veces: el que está en la lista, y uno igual que ya no está y del que solo queda la foto
+          await sembrar(sinLista(f.id_del_proceso), f.id_del_proceso === IDL ? minimoL : f.id_del_proceso === IDM ? minimoM : minimoS);
+          for (const id of [f.id_del_proceso, sinLista(f.id_del_proceso)]) {
+            const g = await invocar(require(TODAS[3]), "/api/perfil?op=seguimiento", CAB_TOKEN, { metodo: "POST", body: { perfil: "juntos", id, estado: "interesa", foto: { ...f, id_del_proceso: id } } });
+            if (g.status !== 200) throw new Error(`${id} no se guardó en Mis procesos: ${cortaDP(g.cuerpo)}`);
+          }
+        }
+        const porTodas = async ([, listarH, editorH, segH]) => {
+          const enLista = async (orden) => new Map(((await invocar(listarH, `/api/oportunidades?perfil=juntos&por_pagina=50&ordenar_por=${orden}`, CAB_TOKEN)).cuerpo.resultados || []).map((f) => [f.id_del_proceso, f]));
+          const porMargen = await enLista("margen"), porGanancia = await enLista("ganancia"), out = new Map();
+          for (const [, id] of POR_RUTAS) {
+            const f = porMargen.get(id), g = porGanancia.get(id); if (!f || !g) throw new Error(`${id} no salió en la lista`);
+            const objeto = f.nombre_del_procedimiento, tipo = f.filtro && f.filtro.tipo, modalidad = f.modalidad_de_contratacion;
+            const precios = async (t) => (await pedirR(modalidad, { objeto, tipo_trabajo: t }, editorH)).cuerpo, expediente = async (x) => ((await invocar(segH, `/api/perfil?op=seguimiento&perfil=juntos&expediente=${x}`, CAB_TOKEN)).cuerpo.proceso || {}).precio;
+            const grupo = async (t) => (await invocar(routerApu, `/api/apu?op=grupo&entidad_nit=800113389&modalidad=${encodeURIComponent(modalidad)}&precio_pct=96.75&objeto=${encodeURIComponent(objeto)}&tipo_trabajo=${t}`, CAB_TOKEN)).cuerpo;
+            const delPanel = (x) => [!!(x && x.dos_precios), x && x.cifras && x.cifras.adjudicacion_esperada], porPrecios = (x) => delPanel(x.piso_techo), porExpediente = (x) => delPanel(x && x.piso_techo), porGrupo = (x) => [x.ok === true && x.por_competencia === null];
+            const R = [["la tarjeta, el recorrido", f, (x) => [x.margen_estimado.con_tres_o_mas, x.margen_estimado.techo]], ["la tarjeta, lo que deja", g, (x) => [!!x.ganancia.dos_precios, x.ganancia.precio_esperado]],
+              ["Precios, abierto desde la tarjeta", await precios(tipo), porPrecios], ["Precios, abierto desde Mis procesos", await precios(tipo === "obra" ? "obra" : ""), porPrecios], ["Precios, un borrador sin tipo", await precios(""), porPrecios],
+              ["el grupo, desde la tarjeta", await grupo(tipo), porGrupo], ["el grupo, un borrador sin tipo", await grupo(""), porGrupo], ["el expediente, con la fila", await expediente(id), porExpediente], ["el expediente, con solo la foto", await expediente(sinLista(id)), porExpediente]];
+            out.set(id, { tipo, rutas: R.map(([ruta, todo, dice]) => ({ ruta, todo, dice: dice(todo) })) });
+          }
+          return out;
+        };
+        const conT = await porTodas(TODAS.map((m) => require(m))), sinT = await conTabla({}, (m) => porTodas(m.otros), TODAS);
+        okDP(conT.get(IDN).tipo === "obra" && require("../lib/dos_precios_licitacion.js").tipoDelProceso({ objeto: "LP-003-2026" }) === "servicios" && conT.get(IDS).tipo === "obra" && conT.get(IDI).tipo === "interventoria", `(6) los casos son los que se quieren probar: una obra que por el nombre se lee «servicios», unas torres que se leen «obra» y una interventoría → ${cortaDP([...conT].map(([id, x]) => [id, x.tipo]))}`);
+        for (const [cual, id, hay] of POR_RUTAS) {
+          const { rutas } = conT.get(id), total = hay ? T3 : PO * 0.98;
+          okDP(rutas.length === 9 && rutas.every(({ dice }) => dice[0] === hay && (dice.length === 1 || dice[1] === total)) && rutas.filter(({ dice }) => dice.length === 2).length === 7, `(6) ${cual}: todas las rutas dicen ${hay ? "los dos precios" : "un solo precio"}, ${total} → ${rutas.map(({ ruta, dice }) => `${ruta}: ${dice.join(" ")}`).join(" · ")}`);
+          // la vara del que no los lleva es el mismo servicio sin la tabla: la respuesta entera, sin un campo distinto
+          if (!hay) sinT.get(id).rutas.forEach((s, i) => okDP(igualDP(rutas[i].todo, s.todo), () => `(6) ${cual}, ${s.ruta}: cambió frente al servicio sin la tabla → ${cortaDP(recorrer(rutas[i].todo).filter(([r, v]) => !recorrer(s.todo).some(([r2, v2]) => r2 === r && igualDP(v, v2))).slice(0, 4))}`));
+          else okDP(sinT.get(id).rutas.every(({ dice }) => dice[0] === false && (dice.length === 1 || dice[1] === PO * 0.98)), `(6) ${cual}, sin la tabla: el precio único en todas → ${cortaDP(sinT.get(id).rutas.map((s) => s.dice))}`);
+        }
+        // con la baja sin poder leer, la licitación conserva su cifra y la menor cuantía dice que no se pudo consultar
+        mockDP.romper((cmd) => (String(cmd[0]).toUpperCase() === "GET" && cmd[1] === CLAVES.indiceBajaMeta ? "ERR simulado: la meta de la baja no respondió" : null));
+        const s3 = await listar("margen"), m3 = s3.L.margen_estimado || {}, g3 = s3.L.ganancia || {};
+        okDP(s3.L.baja_mercado && s3.L.baja_mercado.motivo === "no_se_leyo" && m3.techo === T3 && m3.con_tres_o_mas === true && g3.precio_esperado === T3 && Number.isFinite(g3.valor), `(6) con la baja sin leer, la licitación de obra conserva su recorrido y lo que le deja → ${cortaDP([m3, g3.precio_esperado, g3.valor])}`);
+        for (const [cual, x] of [["la menor cuantía", s3.M], ["la licitación publicada a secas", s3.S]]) { const n = x.margen_estimado || {}, h = x.ganancia || {};
+          okDP(n.valor === null && /no se pudo consultar/i.test(n.motivo || "") && h.precio_esperado === null && h.valor === null && h.motivo === "no_se_leyo_baja", `(6) y ${cual} se queda sin las dos cifras, con su motivo → ${cortaDP([n, h.precio_esperado, h.valor, h.motivo])}`); }
+        okDP(!suciedad([s1.L.margen_estimado, gL, m3, g3]).length, `(6) sin huecos ni ceros → ${suciedad([s1.L.margen_estimado, gL, m3, g3]).join(" · ")}`);
+      } finally { mockDP.romper(null); process.env.UPSTASH_REDIS_REST_URL = urlSuiteDP; mockDP.server.close(); }
+    });
+
+    /* 7 · LA CONSULTA DEL GRUPO: en licitación de obra calla «con una o dos… con tres o más…» de la entidad, porque el panel ya
+       dice los dos precios del país; en las demás, y en la que se publica a secas, sigue igual */
+    await tramoDP("(7) la consulta del grupo", async () => {
+      const Gd = require("../lib/grupo_ofertas.js"), router = require("../api/apu.js"), rG = crearRedis({}), nit = "890399011";
+      const guardado = JSON.stringify({ procesos: [1, 2, 3, 4, 5, 6].map((i) => ({ id: `P${i}`, ofertas_pct: [93, 94, 95, 96 + i / 10] })), adjudicados: [...[1, 2, 3, 4, 5, 6].map(() => [99.9, 2]), ...[1, 2, 3, 4, 5, 6, 7].map(() => [95, 6])] });
+      const pedir = async (m, mas = { tipo_trabajo: "obra" }) => {
+        const k = Gd.clave(nit, String(m).trim().toLowerCase().replace(/[^a-z]+/g, "_").slice(0, 40));
+        await rG.set(k, guardado);
+        try { return (await invocar(router, `/api/apu?op=grupo&entidad_nit=${nit}&modalidad=${encodeURIComponent(m)}&precio_pct=96.75${Object.entries(mas).map(([c, v]) => `&${c}=${encodeURIComponent(v)}`).join("")}`, CAB_TOKEN)).cuerpo; } finally { await rG.del(k); }
+      };
+      const DE_ENTIDAD = /^En esta entidad, con una o dos ofertas, .* 99,9 % .* \(6 procesos\); con tres o más, .* 95 % .* \(7 procesos\)\.$/;
+      const l = await pedir(LIC), m = await pedir(MEN);
+      okDP(l.ok === true && l.desde === "memoria" && l.por_competencia === null, `(7) en licitación de obra, \`por_competencia\` es null → ${cortaDP(l)}`);
+      okDP(m.ok === true && m.por_competencia && DE_ENTIDAD.test(m.por_competencia.frase), `(7) en menor cuantía sigue igual → ${cortaDP(m.por_competencia)}`);
+      okDP(l.frente_al_grupo && igualDP(l.frente_al_grupo, m.frente_al_grupo) && l.frente_al_grupo.procesos_contados === 6, `(7) y dónde quedaría su precio se sigue diciendo en las dos → ${cortaDP(l.frente_al_grupo)}`);
+      const { modalidadEnLlano } = require("../lib/guia_proceso.js"), Fl = require("../lib/filtros.js"), nombresG = [...new Set([...Fl.MODALIDADES_COMPETITIVAS, ...IBd.modalidadesConocidas(), A_SECAS])];
+      const callan = nombresG.filter((n) => diceObra(n) && modalidadEnLlano(n).clave === "licitacion");
+      okDP(callan.length >= 1 && nombresG.filter((n) => modalidadEnLlano(n).clave === "licitacion").length > callan.length, `(7) hay licitaciones de las dos clases entre los nombres → ${cortaDP(callan)}`);
+      for (const n of nombresG) {
+        const r = await pedir(n);
+        okDP(callan.includes(n) ? r.por_competencia === null : r.por_competencia && DE_ENTIDAD.test(r.por_competencia.frase), `(7) «${n}», de tipo obra: ${callan.includes(n) ? "calla" : "dice lo de la entidad"} → ${cortaDP(r.por_competencia)}`);
+      }
+      /* …y en la que se publica como de obra calla sea cual sea el tipo que se lea, menos en la interventoría: por el tipo que
+         mandó la pantalla o, sin él, por el objeto */
+      for (const [mas, calla] of [...TIPOSd.map((t) => [{ tipo_trabajo: t, objeto: "Construcción de placa huella" }, conDos(t)]), [{ objeto: "Construcción de placa huella en la vereda La Esperanza" }, true], [{ objeto: "LP-003-2026" }, true], [{ tipo_trabajo: "", objeto: "" }, true], [{}, true],
+        [{ objeto: "Interventoría a la construcción de la vía" }, false], [{ objeto: "Construcción de la vía, con ajuste de estudios y diseños" }, true], [{ objeto: "Consultoría para los estudios y diseños de la vía" }, true]]) {
+        const r = await pedir(LIC, mas), s = await pedir(A_SECAS, mas);
+        okDP(calla ? r.por_competencia === null : r.por_competencia && DE_ENTIDAD.test(r.por_competencia.frase), `(7) licitación de obra con ${cortaDP(mas)}: ${calla ? "calla" : "dice lo de la entidad"} → ${cortaDP(r.por_competencia)}`);
+        okDP(s.por_competencia && DE_ENTIDAD.test(s.por_competencia.frase), `(7) licitación a secas con ${cortaDP(mas)}: dice lo de la entidad → ${cortaDP(s.por_competencia)}`);
+      }
+      await conTabla({}, async () => { const r = await pedir(LIC); okDP(r.por_competencia && DE_ENTIDAD.test(r.por_competencia.frase), `(7) sin tabla el panel no da los dos precios, y la consulta vuelve a decir los de la entidad → ${cortaDP(r.por_competencia)}`); });
+    });
+
+    /* 8 · EL CASO DE CALI, como lo que es (docs/PLAN_PRECIO.md, tanda 2). CO1.BDOS.10584652: menor cuantía, seis ofertas entre
+       93,30 % y 96,75 % del presupuesto, centro en 94,69 % y adjudicado al 94,12 %. NINGUNA de las tres referencias de los 12
+       meses anteriores avisa a quien ofrecía el 96,75 %, y esta tabla tampoco: es de licitación y a ese proceso no se le
+       aplica. Que su centro se parezca al adjudicado de Cali es una coincidencia; si esta prueba falla porque los dos
+       precios «ya avisan» ahí, alguien aplicó la tabla donde no se ha medido */
+    await tramoDP("(8) el caso de Cali", async () => {
+      const cali = { adjudicado: 94.12, centro: 94.69, oferta: 96.75 };
+      for (const [cual, ref] of [["la general de la entidad", 98.58], ["la de tres o más ofertas", 98.12], ["el centro de sus ofertas de 12 meses", 96.87]]) {
+        const baja = { ...historia, baja_mediana: Math.round((100 - ref) * 100) / 100 }, mas = { precio_actual: (PO * cali.oferta) / 100 };
+        const p = hoyDP.pisoTecho(ePT(MEN, baja, "sin_iva", 700e6, mas)), g = hoyDP.gananciaDeProceso(eGA(MEN, baja, "sin_iva", 700e6)), a = hoyDP.ajusteCompetitivo({ ...eAJ(MEN, baja, "sin_iva"), precio_oferta: mas.precio_actual });
+        const techo = p.cifras.techo_competitivo;
+        okDP(Math.abs(techo - (PO * ref) / 100) < 2 && techo > mas.precio_actual && techo > (PO * cali.centro) / 100 && techo > (PO * cali.adjudicado) / 100, `(8) ${cual} (${ref} %) queda por encima de la oferta, del centro y de lo adjudicado → ${techo}`);
+        okDP(p.estado === "presentarse" && p.precio_actual_estado === "en_rango" && !/por encima|se rechaza|perder/i.test(p.frase_precio_actual || ""), `(8) y el panel no avisa: con ${cual}, la oferta queda en el rango → ${p.precio_actual_estado} «${p.frase_precio_actual}»`);
+        okDP([p, g, a].every((x) => x.dos_precios === null) && !/tres o más/.test(JSON.stringify([p, g, a])), `(8) a una menor cuantía no se le aplica la tabla de licitación → ${cortaDP([p.dos_precios, g.dos_precios, a.dos_precios])}`);
+      }
+    });
+
+    /* 9 · LAS PANTALLAS, con las funciones reales que pintan: los dos precios salen en licitación, y al cambiar de proceso no
+       queda ninguno del anterior (ocultos Y vacíos) */
+    const pintado = [];   // [dónde, html] de cada licitación de obra que se pinta, para la cerca de lenguaje del final
+    await tramoDP("(9) las pantallas", async () => {
+      const pedidosDP = [], { expuesto: A, porId } = appEnVm(["pintarPisoTecho", "pintarRentabilidad", "lineaMargen", "bloqueGanancia", "abrirDetalleGanancia", "moverDetalle: (x) => { Object.assign(gananciaEnDetalle.ajustes, x); pintarDetalleGanancia(); }", "qApuDelExpediente", "pedirGrupo", "espiarEscala: (f) => { const P = window.Pulso, de = P.escalaPosicion; P.escalaPosicion = (o) => { f(o); return de(o); }; return () => { P.escalaPosicion = de; }; }", "abrirConDP: (q) => { paramsProceso = new URLSearchParams(q); return precargarDesdeURL(); }"], { conIds: true, fetch: (u) => { pedidosDP.push(String(u)); return new Promise(() => {}); } });
+      const conClases = (id) => { const s = new Set(["hidden"]); porId(id).classList = { add: (...c) => c.forEach((x) => s.add(x)), remove: (...c) => c.forEach((x) => s.delete(x)), contains: (c) => s.has(c), toggle: (c, f) => { const q = f === undefined ? !s.has(c) : !!f; if (q) s.add(c); else s.delete(c); return q; } }; return s; };
+      const caja = conClases("pt-pocas-caja"), renglon = conClases("pt-dos-nota"), escala = conClases("pt-escala");
+      const txt = (id) => String(porId(id).textContent), cifraDe = (t) => String(t).replace(/\D/g, ""), llano = (h) => String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;|\u00a0/g, " ").replace(/\s+/g, " ");
+      const plata = (n) => `$${String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ".")}`, dice = (t, n) => llano(t).replace(/\$\s+/g, "$").includes(plata(n));
+      for (const [cual, baja] of [["con historial", historia], ["sin historial", null]]) {
+        const p = hoyDP.pisoTecho(ePT(LIC, baja, null, 600e6)), d = p.dos_precios;
+        if (!d) { okDP(false, `(9) licitación ${cual}: el panel no trae dos precios`); continue; }
+        let trazo = null; const dejar = A.espiarEscala((o) => { trazo = o; });
+        try { A.pintarPisoTecho({ piso_techo: p }); } finally { dejar(); }
+        okDP(trazo && [d.muchas, d.pocas].every((x) => trazo.marcas.some((m) => m.rotulo === x.corto && m.valor === x.precio)) && igualDP({ desde: trazo.rango.desde, hasta: trazo.rango.hasta }, p.cifras.rango_mitad_precio), `(9) licitación ${cual}: cada marca de la escala va en SU precio, y la franja es la del panel → ${cortaDP(trazo && [trazo.marcas, trazo.rango])}`);
+        okDP(txt("pt-techo-rotulo") === d.muchas.rotulo && cifraDe(txt("pt-techo")) === String(d.muchas.precio) && txt("pt-techo-nota") === d.muchas.nota, `(9) licitación ${cual}: la caja de tres o más → ${cortaDP([txt("pt-techo-rotulo"), txt("pt-techo"), txt("pt-techo-nota")])}`);
+        okDP(!caja.has("hidden") && txt("pt-pocas-rotulo") === d.pocas.rotulo && cifraDe(txt("pt-pocas")) === String(d.pocas.precio) && txt("pt-pocas-nota") === d.pocas.nota, `(9) licitación ${cual}: la de una o dos, a la vista → ${cortaDP([[...caja], txt("pt-pocas-rotulo"), txt("pt-pocas"), txt("pt-pocas-nota")])}`);
+        okDP(!renglon.has("hidden") && txt("pt-dos-nota").includes(d.cuantas) && txt("pt-dos-nota").includes(d.nota), `(9) licitación ${cual}: con su conteo y lo que no es → «${txt("pt-dos-nota")}»`);
+        const dibujo = String(porId("pt-escala-dibujo").innerHTML);
+        // en el teléfono (o con el sitio todavía oculto) las cinco marcas van numeradas de izquierda a derecha, con la lista debajo
+        const nodoEsc = porId("pt-escala-dibujo"), anchoAntes = nodoEsc.clientWidth; nodoEsc.clientWidth = 330; let angosta = null; const suelta = A.espiarEscala((o) => { angosta = o; }); A.pintarPisoTecho({ piso_techo: p }); suelta();
+        const chica = String(nodoEsc.innerHTML), numeros = [...chica.matchAll(/<text x="([\d.]+)"[^>]*>(\d)<\/text>/g)].map((m) => m[2]), lista = [...chica.matchAll(/data-escala="leyenda"[^>]*>(\d) · ([^<]*)</g)].map((m) => `${m[1]}${m[2]}`);
+        okDP(angosta && angosta.leyenda === true && angosta.ancho === 330 && numeros.join() === angosta.marcas.map((_, i) => i + 1).join() && lista.join() === angosta.marcas.slice().sort((x, y) => x.valor - y.valor).map((m, i) => `${i + 1}${m.rotulo}`).join(), `(9) licitación ${cual}: en lo angosto, marcas numeradas y su lista → ${cortaDP([numeros, lista])}`);
+        nodoEsc.clientWidth = anchoAntes; A.pintarPisoTecho({ piso_techo: p });
+        okDP(!escala.has("hidden") && dice(dibujo.replace(/aria-label="([^"]*)"/, ">$1<"), d.muchas.precio) && dice(dibujo.replace(/aria-label="([^"]*)"/, ">$1<"), d.pocas.precio), `(9) licitación ${cual}: la escala dice los dos a quien no ve el dibujo → ${dibujo.slice(0, 200)}`);
+        okDP([d.muchas, d.pocas].every((x) => dibujo.includes(`>${x.corto}</text>`)), `(9) licitación ${cual}: y los marca en el dibujo → ${cortaDP(dibujo.match(/>[^<]+<\/text>/g))}`);
+        /* lo que se suele bajar en la entidad es un hecho suyo y no explica los dos precios: se dice que junta lo que ellos separan. Y la
+           franja de la escala, qué es */
+        okDP(/No separa los de pocas ofertas de los de muchas$/.test(txt("pt-baja-nota")) === (baja === historia) && /^La franja de color es donde quedó el centro de las ofertas en la mitad de los procesos con tres o más\.$/.test(txt("pt-escala-nota")), `(9) licitación ${cual}: la baja de la entidad y la franja dicen qué son → «${txt("pt-baja-nota")}» · «${txt("pt-escala-nota")}»`);
+        for (const id of ["pt-techo-rotulo", "pt-techo-nota", "pt-pocas-rotulo", "pt-pocas-nota", "pt-dos-nota", "pt-baja-nota", "pt-escala-nota", "pt-veredicto", "pt-detalle"]) pintado.push([`panel ${id}`, txt(id)]);
+        pintado.push(["la escala", dibujo]);
+        // y al pasar a otro proceso —una menor cuantía, o una licitación que no se publica como de obra— no queda ni la caja ni su cifra
+        for (const [otro, mod, t] of [["una menor cuantía", MEN, "obra"], ["una licitación a secas", A_SECAS, "obra"], ["una licitación a secas que no se sabe de qué es", A_SECAS, null], ["una interventoría publicada como obra", LIC, "interventoria"]]) {
+          const m = hoyDP.pisoTecho(ePT(mod, historia, null, 600e6, { tipo_trabajo: t }));
+          A.pintarPisoTecho({ piso_techo: p }); A.pintarPisoTecho({ piso_techo: m });
+          okDP(caja.has("hidden") && renglon.has("hidden") && ["pt-pocas-rotulo", "pt-pocas", "pt-pocas-nota", "pt-dos-nota"].every((id) => txt(id) === ""), `(9) después, ${otro}: ni la caja ni su cifra → ${cortaDP([[...caja], txt("pt-pocas"), txt("pt-dos-nota")])}`);
+          okDP(txt("pt-techo-rotulo") === "El precio al que se suele adjudicar aquí" && cifraDe(txt("pt-techo")) === String(m.cifras.techo_competitivo) && !/tres o más|No separa los de/.test(`${txt("pt-techo-nota")} ${txt("pt-baja-nota")} ${txt("pt-escala-nota")} ${porId("pt-escala-dibujo").innerHTML}`), `(9) y la suya, como siempre → ${cortaDP([txt("pt-techo-rotulo"), txt("pt-techo"), txt("pt-techo-nota")])}`);
+        }
+        A.pintarPisoTecho({ piso_techo: p }); A.pintarPisoTecho({ piso_techo: hoyDP.pisoTecho(ePT(LIC, baja, null, null)) });
+        okDP(caja.has("hidden") && renglon.has("hidden") && txt("pt-pocas") === "" && txt("pt-dos-nota") === "" && porId("pt-escala-dibujo").innerHTML === "", `(9) y si después falta el costo, tampoco queda nada del anterior → ${cortaDP([[...caja], txt("pt-pocas")])}`);
+      }
+      // la caja y el renglón de los dos precios nacen ocultos y vacíos: antes de pintar un proceso no hay nada que mostrar
+      const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8"), nace = (id) => (html.match(new RegExp(`<(div|p) id="${id}"[^>]*>([\\s\\S]*?)</\\1>`)) || ["", "", "falta"]);
+      for (const id of ["pt-pocas-caja", "pt-dos-nota"]) okDP(/class="[^"]*\bhidden\b/.test(nace(id)[0]) && nace(id)[2].replace(/<[^>]+>/g, "").trim() === "", `(9) \`${id}\` nace oculta y vacía → ${nace(id)[0].slice(0, 200)}`);
+      // el ajuste de Precios, con las respuestas del servicio: en licitación los dos precios, y la baja de la entidad solo si la hay
+      for (const cual of ["licitación con historial", "licitación sin historial", "licitación sin tipo y con objeto de obra", "menor cuantía", "licitación a secas, de tipo obra"]) {
+        const c = porServicio[cual];
+        if (!c || !c.ajuste_competitivo) { okDP(false, `(9) el ajuste, ${cual}: el servicio no respondió`); continue; }
+        A.pintarRentabilidad(c);
+        const h = String(porId("rentabilidad-precio").innerHTML), t = llano(h), a = c.ajuste_competitivo, d = a.dos_precios;
+        if (d) pintado.push([`el ajuste, ${cual}`, h]);
+        okDP(d ? [d.muchas, d.pocas].every((x) => t.includes(x.rotulo) && dice(t, x.precio) && dice(t, x.total)) && !/Baja mediana del mercado|Presupuesto oficial menos esa baja/.test(t) : /Presupuesto oficial menos esa baja/.test(t) && dice(t, a.precio_sugerido) && !/tres o más/.test(t), `(9) el ajuste, ${cual} → «${t.slice(0, 420)}»`);
+        okDP(a.baja_propia_pct != null && /su oferta (?:descuenta|pasa el presupuesto oficial en) \d/i.test(t), `(9) el ajuste, ${cual}: y cuánto descuenta su oferta, como siempre → «${t.slice(0, 420)}»`);
+        okDP(d && a.baja_mediana_pct != null ? /Lo que se suele bajar en [^:]+: 2 %/.test(t) : !/Lo que se suele bajar en/.test(t), `(9) el ajuste, ${cual}: la baja de la entidad se dice si se midió, y sin historial se calla → «${t.slice(0, 420)}»`);
+      }
+      // el recorrido de la tarjeta
+      const mg = { valor: 100e6, piso: 800e6, techo: 900e6, donde: "todo el Tolima", techo_es_referencia: true, minimo_sobre_presupuesto: false, con_tres_o_mas: true };
+      const mSi = llano(A.lineaMargen(mg)), mBajo = llano(A.lineaMargen({ ...mg, valor: -50e6, techo: 750e6 })), mNo = llano(A.lineaMargen({ ...mg, con_tres_o_mas: false }));
+      okDP(/ y el centro de las ofertas cuando llegan tres o más \(/.test(mSi) && !/todo el Tolima/.test(mSi) && dice(mSi, 900e6), `(9) el recorrido en licitación de obra llega al centro de las ofertas, y no a un precio «en todo el Tolima» → «${mSi}»`);
+      okDP(/El centro de las ofertas cuando llegan tres o más está POR DEBAJO de su mínimo; es una referencia/.test(mBajo) && !/aquí no da/.test(mBajo), `(9) y por debajo de su mínimo, sin «aquí no da» → «${mBajo}»`);
+      okDP(/el precio al que se suele adjudicar en todo el Tolima/.test(mNo) && !/tres o más/.test(mNo), `(9) en las demás, dónde se midió, como siempre → «${mNo}»`);
+      pintado.push(["el recorrido", A.lineaMargen(mg)], ["el recorrido, por debajo", A.lineaMargen({ ...mg, valor: -50e6, techo: 750e6 })]);
+      // la celda de la tarjeta y la cuenta completa
+      const celda = (cifra, rotulo, nota, titulo) => [cifra, rotulo, nota, titulo].join(" | ");
+      const deFila = (modalidad, baja, cd, tipo = "obra", mas = {}) => { const g = hoyDP.gananciaDeProceso(eGA(modalidad, baja, "sin_iva", cd, { tipo_trabajo: tipo, ...mas })); return { id_del_proceso: "CO1.REQ.X", modalidad_de_contratacion: modalidad, cuantia_cop: PO, baja_mercado: baja || { mensaje: "Sin datos históricos de baja para esta entidad." }, ganancia: g }; };
+      for (const [cual, baja] of [["con historial", historia], ["sin historial", null], ["que no baja", { ...historia, baja_mediana: 0, baja_p25: 0, baja_p75: 1, mensaje: "Los que ganaron aquí no bajaron el precio." }]]) {
+        const sin = deFila(LIC, baja, null), con = deFila(LIC, baja, 600e6), hS = A.bloqueGanancia(sin, celda), hC = A.bloqueGanancia(con, celda), tS = llano(hS), tC = llano(hC), d = con.ganancia.dos_precios;
+        if (!d) { okDP(false, `(9) la tarjeta de licitación ${cual}: la ganancia no trae dos precios`); continue; }
+        okDP(dice(tS, d.muchas.total) && dice(tS, d.pocas.total) && /con tres o más, el centro de las ofertas suele quedar cerca de/.test(tS) && !/se adjudicaría en/.test(tS), `(9) la tarjeta sin costo de una licitación ${cual} dice los dos precios, y ninguno sale de la baja de la entidad → «${tS}»`);
+        okDP(dice(tC, d.muchas.total) && tC.includes(d.frase) && tC.includes(`Precio de esta cuenta: ${copDP(d.muchas.total)}, ${d.muchas.que_es}.`) && !/al que se suele adjudicar en|\(12 contratos|el presupuesto oficial\.|No hay historial/.test(tC), `(9) y con costo, de qué precio es la cuenta y qué quedaría con una o dos → «${tC}»`);
+        A.abrirDetalleGanancia(con);
+        const modal = llano(porId("modal-cuerpo").innerHTML);
+        pintado.push([`la tarjeta sin costo, ${cual}`, hS], [`la tarjeta con costo, ${cual}`, hC], [`la cuenta completa, ${cual}`, porId("modal-cuerpo").innerHTML]);
+        okDP(dice(modal, con.ganancia.valor) && dice(modal, d.muchas.total) && modal.includes(d.frase) && modal.includes(`Esta cuenta está hecha con ${d.muchas.que_es}.`) && !/\(el presupuesto, menos lo que descontó quien ganó\)/.test(modal), `(9) la cuenta completa ${cual}: la misma cifra, los dos precios, y la frase de una o dos rehecha en la pantalla es la del servidor → «${modal.slice(0, 600)}»`);
+        okDP(!suciedad([tS, tC, modal]).length, `(9) sin huecos ni ceros → ${suciedad([tS, tC, modal]).join(" · ")}`);
+      }
+      /* la cuenta completa cuando ahí se pierde: a ese precio y con el mínimo sobre el presupuesto. Dice de qué precio habla y no «no hay
+         escenario»: con una o dos ofertas sí lo hay, y esa cifra se calla si su mínimo no cabe */
+      for (const [cual, cd, cabe] of [["con el mínimo entre los dos precios", costoPara(PO * (TABLA.tres_o_mas.centro_pct.p50 + 100) / 200), true], ["con el mínimo sobre el presupuesto", costoPara(PO * 1.1), false]]) {
+        const con = deFila(LIC, historia, cd), g = con.ganancia, d = g.dos_precios;
+        if (!d) { okDP(false, `(9) la cuenta ${cual}: la ganancia no trae dos precios`); continue; }
+        A.abrirDetalleGanancia(con);
+        const h = porId("modal-cuerpo").innerHTML, modal = llano(h);
+        pintado.push([`la cuenta completa, ${cual}`, h], [`la tarjeta, ${cual}`, A.bloqueGanancia(con, celda)]);
+        okDP(modal.includes(d.muchas.que_es) && !/no hay escenario en que este contrato deje plata/.test(modal) && (cabe ? !!d.frase && modal.includes(d.frase) : d.frase === null && !/Si llegan una o dos ofertas se suele adjudicar/.test(modal)), `(9) la cuenta completa ${cual}: ${cabe ? "con lo de una o dos ofertas" : "sin lo de una o dos ofertas"} → «${modal.slice(0, 500)}»`);
+        okDP(!suciedad([modal]).length, `(9) sin huecos ni ceros → ${suciedad([modal]).join(" · ")}`);
+      }
+      // y cuando se pierde con tres o más pero su mínimo cabe: dice que ese precio es el centro de las ofertas, no uno al que se adjudique
+      const conRef = deFila(LIC, historia, Math.round(((PO * (TABLA.tres_o_mas.centro_pct.p50 + TABLA.una_o_dos.adjudicado_pct.p50)) / 200 * 0.93) / 1.1), "obra", { aiu: { ...AIUd, imprevistos_pct: 0, utilidad_pct: 0 } });
+      if (!conRef.ganancia.dos_precios) okDP(false, "(9) la pérdida al precio de referencia: la ganancia no trae dos precios");
+      else {
+        A.abrirDetalleGanancia(conRef);
+        const h = porId("modal-cuerpo").innerHTML, modal = llano(h), d = conRef.ganancia.dos_precios;
+        pintado.push(["la cuenta completa, perdiendo al precio de referencia", h], ["la tarjeta, perdiendo al precio de referencia", A.bloqueGanancia(conRef, celda)]);
+        okDP(conRef.ganancia.perdida_al_precio_de_referencia === true && modal.includes(`Es ${d.muchas.que_es}, no un requisito para ganar`) && d.frase && modal.includes(d.frase) && !/el precio al que se suele adjudicar aquí|Esta cuenta está hecha con/.test(modal), `(9) la cuenta completa de una pérdida al precio de referencia → «${modal.slice(0, 500)}»`);
+      }
+      /* …y cuando la pérdida aparece al MOVER un control (con el servidor no había): si con una o dos ofertas todavía le queda, es al precio
+         de referencia; «aun en el mejor de los casos» encima de «si llegan una o dos le quedarían…» se contradecía en el mismo recuadro
+         (visto en una captura, 28-dic-2026). Si ahí también pierde, el rojo de siempre. El mínimo que se dice es el de los controles de ahora */
+      const mueve = deFila(LIC, historia, 700e6), conA = (pct) => ((((PO * pct) / 100) * 0.93) / 700e6 - 1) * 100;
+      if (!mueve.ganancia.dos_precios) okDP(false, "(9) al mover un control: la ganancia no trae dos precios");
+      else for (const [cual, a, queda] of [["entre los dos precios", conA((TABLA.tres_o_mas.centro_pct.p50 + TABLA.una_o_dos.adjudicado_pct.p50) / 2), true], ["por encima de los dos", conA(102), false]]) {
+        A.abrirDetalleGanancia(mueve);
+        const antes = llano(porId("modal-cuerpo").innerHTML);
+        A.moverDetalle({ administracion_pct: a, imprevistos_pct: 0, utilidad_pct: 0, declarada: true });
+        const h = porId("modal-cuerpo").innerHTML, modal = llano(h), cabeza = modal.slice(0, modal.indexOf("La cuenta, línea por línea")), que = mueve.ganancia.dos_precios.muchas.que_es;
+        pintado.push([`la cuenta completa al mover un control, ${cual}`, h]);
+        okDP(/^\s*Le quedan \$/.test(antes) && (queda
+          ? /^\s*Al precio de referencia perdería \$[\d.]+ /.test(cabeza) && cabeza.includes(`Es ${que}, no un requisito para ganar`) && /ahí (?:le quedarían|podría dejarle)/.test(cabeza) && /Su precio mínimo para no perder plata es \$[\d.]+\./.test(cabeza) && !/aun en el mejor de los casos/.test(cabeza)
+          : /^\s*Pierde \$[\d.]+, aun en el mejor de los casos/.test(cabeza) && cabeza.includes(`Esa pérdida es con ${que}. Con una o dos tampoco alcanza: su precio mínimo para no perder plata, $`) && /pasa el presupuesto oficial, y una oferta así se rechaza\./.test(cabeza) && !/Si llegan una o dos ofertas/.test(cabeza)),
+        `(9) la cuenta completa al subir la administración a ${a.toFixed(1)} %, ${cual} → «${antes.slice(0, 60)}» · «${cabeza.slice(0, 500)}»`);
+      }
+      /* MOVER LOS CONTROLES Y APLICARLOS DICEN LO MISMO (revisión de pantallas, 28-dic-2026): la ventana prometía «ahí le quedarían
+         $16.685.767» con un mínimo que ya no cabía en el presupuesto, y al aplicarlo esa oferta se rechazaba. Se abre con un AIU, se mueve
+         a otro y se compara la cabecera con la de la tarjeta que el servidor arma con ese AIU, con las tres lecturas del IVA */
+      const cabecera = () => { const m = llano(porId("modal-cuerpo").innerHTML); return m.slice(0, m.indexOf("La cuenta, línea por línea")); }, vistas = new Set(), distintas = [], GA = require("../public/ganancia.js");
+      for (const iva of ["sin_iva", "con_iva", null]) for (const pct of [55, 64, 71, 78, 85, 90, 95]) for (const [a, i, u] of [[10, 5, 5], [25, 5, 5], [10, 5, 7], [2, 2, 3], [0, 0, 0], [30, 0, 1], [18, 3, 12]]) for (const modo of ["aditivo", "compuesto"]) for (const paga of [false, true]) {
+        // `paga`: la casilla «su administración ya paga los impuestos». Se abre siempre al contrario de como termina: quitarla no devolvía el 5 %
+        const arma = (aiu, casilla = paga) => deFila(LIC, historia, (PO * pct) / 100, "obra", { variante_iva: iva, contribucion_en_administracion: casilla, aiu: { ...aiu, modo } }), aiu = { administracion_pct: a, imprevistos_pct: i, utilidad_pct: u };
+        A.abrirDetalleGanancia(arma({ administracion_pct: 12, imprevistos_pct: 4, utilidad_pct: 6 }, !paga)); A.moverDetalle({ ...aiu, contribucion_en_administracion: paga }); const vivo = cabecera();
+        A.abrirDetalleGanancia(arma(aiu)); A.moverDetalle({ contribucion_en_administracion: paga }); const puesto = cabecera(), g = arma(aiu).ganancia;
+        /* lo que se puede decir de una o dos cuando su mínimo no cabe, con la cuenta hecha aparte: «tampoco alcanza» solo si ahí también pierde
+           (el mínimo lleva dentro su ganancia), y «se rechaza» solo si es seguro, no si depende de que la entidad cuente el IVA de la utilidad */
+        const conDos = GA.desglose({ precio: g.dos_precios.pocas.total, costo_directo: (PO * pct) / 100, ...aiu, modo, descuentos_pct: paga ? 2 : 7, contribucion_pct: paga ? 0 : 5, contribucion_declarada: true, variante_iva: iva }), calla = g.dos_precios.frase == null;
+        const seguro = g.piso_rentable > PO || iva === "con_iva", tipo = !calla ? "si" : `${conDos.veredicto === "pierde" ? "alcanza" : "ganancia"}${seguro ? " se rechaza" : " depende"}`;
+        const dicho = /Si llegan una o dos ofertas/.test(vivo) ? "si" : `${/Con una o dos tampoco alcanza: /.test(vivo) ? "alcanza" : /tampoco tiene asegurada la ganancia que declaró: /.test(vivo) ? "ganancia" : "nada"}${/una oferta así se rechaza\./.test(vivo) ? " se rechaza" : /solo cabe en el presupuesto si la entidad no cuenta el IVA de la utilidad: mírelo en el Formulario 1 del pliego\./.test(vivo) ? " depende" : ""}`;
+        vistas.add(tipo);
+        // …y la del servidor manda: lo de una o dos se dice si y solo si él lo dice
+        if (vivo !== puesto || vivo.includes("Si llegan una o dos ofertas") !== (g.dos_precios.frase != null) || (g.dos_precios.frase && !vivo.includes(g.dos_precios.frase)) || dicho !== tipo || (/Su precio mínimo/.test(vivo) && !dice(vivo, g.piso_rentable))) distintas.push(`${iva} ${pct} ${a}/${i}/${u} ${modo} ${paga} ${dicho}≠${tipo}: «${vivo.slice(0, 260)}» · «${puesto.slice(0, 260)}» · «${g.dos_precios.frase}»`);
+      }
+      // en menor cuantía, quitar la casilla también vuelve a descontar el 5 %
+      for (const [final, abre] of [[false, true], [true, false]]) { const fila = (x) => deFila(MEN, historia, 760e6, "obra", { contribucion_en_administracion: x }); A.abrirDetalleGanancia(fila(abre)); A.moverDetalle({ contribucion_en_administracion: final }); const vivo = cabecera(); A.abrirDetalleGanancia(fila(final)); A.moverDetalle({ contribucion_en_administracion: final });
+        okDP(vivo === cabecera() && dice(vivo, Math.abs(fila(final).ganancia.valor)), `(9) menor cuantía, la casilla de los impuestos de ${abre} a ${final} → «${vivo.slice(0, 200)}» · «${cabecera().slice(0, 200)}»`); }
+      // …y el mínimo, contra su fórmula escrita aparte, en las dos formas del AIU y con parte a costo (la función es una sola: comparar pantalla y servidor no ve un error en ella)
+      const minimoDe = (o) => GA.precioMinimo({ costo_directo: 700e6, administracion_pct: 10, imprevistos_pct: 5, utilidad_pct: 5, descuentos_pct: 7, ...o });
+      for (const [o, esperado] of [[{}, (700e6 * 1.2) / 0.93], [{ modo: "compuesto" }, (700e6 * 1.1 * 1.05 * 1.05) / 0.93], [{ costo_a_costo: 100e6 }, (600e6 * 1.2 + 100e6) / 0.93], [{ costo_a_costo: 800e6 }, (700e6 * 1.2) / 0.93], [{ descuentos_pct: 0 }, 840e6], [{ descuentos_pct: 100 }, null], [{ costo_directo: null }, null]])
+        okDP(esperado == null ? minimoDe(o) === null : Math.abs(minimoDe(o) - esperado) <= 1, `(9) su precio mínimo con ${JSON.stringify(o)} → ${minimoDe(o)}, y es ${esperado}`);
+      okDP(!distintas.length && ["si", "alcanza se rechaza", "ganancia se rechaza", "ganancia depende"].every((x) => vistas.has(x)), `(9) mover los controles y aplicarlos dicen lo mismo → ${distintas.length} distintas, ${[...vistas].join(", ")} · ${distintas.slice(0, 2).join(" | ")}`);
+      for (const [cual, mod, t] of [["en menor cuantía", MEN, "obra"], ["en una licitación a secas", A_SECAS, "obra"], ["en una interventoría publicada como obra", LIC, "interventoria"]]) {
+        const tM = llano(A.bloqueGanancia(deFila(mod, historia, null, t), celda)), tMc = llano(A.bloqueGanancia(deFila(mod, historia, 600e6, t), celda));
+        okDP(/Con esa baja, este proceso se adjudicaría en \$\s?970\.000\.000/.test(tM) && /al que se suele adjudicar en .*\(12 contratos/.test(tMc) && !/tres o más/.test(tM + tMc), `(9) ${cual} la tarjeta sigue igual → «${tM}» · «${tMc}»`);
+      }
+      // Mis procesos y la justificación que se manda a la entidad
+      const Xd = require("../public/expediente.js"), Jd = require("../public/justificacion.js");
+      const pintadas = (modalidad, baja, tipo = "obra") => {
+        const p = hoyDP.pisoTecho(ePT(modalidad, baja, null, 600e6, { tipo_trabajo: tipo }));
+        const calculo = { resumen: { precio_final: 900e6, costo_directo_total: 600e6, iva_utilidad_fraccion: FRAC, por_componente: {} }, configuracion: { variante_iva: null }, items: [] };
+        const hExp = Xd.htmlPrecio({ id: "X", proceso: { presupuesto_cop: PO }, precio: { estado: "calculado", borrador: { id: "b", guardado: null }, su_precio: 900e6, piso_techo: p } }), hDoc = Jd.generar({ calculo, piso_techo: p, contexto: { id_proceso: "X", presupuesto_oficial: PO, fecha: "2026-12-28", modalidad } }).html;
+        if (p.dos_precios) pintado.push(["Mis procesos", hExp], ["la justificación", (hDoc.match(/<p>Precio de referencia[\s\S]*?<\/p>/) || [""])[0]]);
+        const cajas = [...hExp.matchAll(/exp-precio-rotulo">([^<]*)<\/span><b class="num">([\s\S]*?)<\/b>/g)].map((m) => [m[1], cifraDe(llano(m[2]))]);
+        return { p, exp: llano(hExp), doc: llano(hDoc), cajas };
+      };
+      for (const [cual, baja] of [["con historial", historia], ["sin historial", null]]) {
+        const { p, exp, doc, cajas } = pintadas(LIC, baja), d = p.dos_precios;
+        okDP(igualDP(cajas.slice(1), [d.muchas, d.pocas].map((x) => [x.rotulo, String(x.precio)])), `(9) Mis procesos, licitación ${cual}: cada caja con SU precio, sin el IVA de la utilidad → ${cortaDP(cajas)}`);
+        okDP(d.muchas.total > d.muchas.precio && dice(doc, d.muchas.precio) && !dice(doc, d.pocas.precio) && /Fuente: procesos y ofertas publicados en SECOP II\./.test(doc), `(9) la justificación de una licitación ${cual}: también sin el IVA sobre la utilidad, y con su fuente → «${(doc.match(/Precio de referencia.{0,600}/) || [""])[0]}»`);
+        okDP([d.muchas, d.pocas].every((x) => exp.includes(x.rotulo) && dice(exp, x.precio) && exp.includes(x.nota)) && exp.includes(d.nota) && !/El precio al que se suele adjudicar aquí|Sin referencia/.test(exp), `(9) Mis procesos, licitación ${cual}: los dos precios → «${exp.slice(0, 700)}»`);
+        // sustenta un precio bajo: el de una o dos ofertas (casi el presupuesto) era un argumento contra quien lo firma, y la fuente cuenta solo las suyas
+        okDP(dice(doc, d.muchas.total) && !dice(doc, d.pocas.total) && /Cuando llegan tres o más, el centro de las ofertas suele quedar cerca del/.test(doc) && !/una o dos/.test(doc) && doc.includes(d.fuente_de_muchas) && d.fuente_de_muchas.startsWith(`Contado en ${TABLA.tres_o_mas.con_centro} `) && !/suele adjudicar en esta entidad|sugerido|porcentaje de ganar/.test(doc), `(9) la justificación de una licitación ${cual}: solo el de tres o más, como de todo el país → «${(doc.match(/Precio de referencia.{0,500}/) || [doc.slice(0, 300)])[0]}»`);
+        okDP(!suciedad([exp, doc]).length, `(9) sin huecos ni ceros → ${suciedad([exp, doc]).join(" · ")}`);
+      }
+      for (const [cual, men] of [["en menor cuantía", pintadas(MEN, historia)], ["en una licitación a secas", pintadas(A_SECAS, historia)], ["en una interventoría publicada como obra", pintadas(LIC, historia, "interventoria")]])
+        okDP(/El precio al que se suele adjudicar aquí/.test(men.exp) && /Precio de referencia al que se suele adjudicar en/.test(men.doc) && dice(men.doc, PO * 0.97) && !/tres o más/.test(men.exp + men.doc), `(9) ${cual}, Mis procesos y la justificación siguen igual → «${(men.doc.match(/Precio de referencia.{0,200}/) || [""])[0]}»`);
+      /* lo que la pantalla le manda al servidor para que sepa si es obra: la modalidad tal como se publicó, siempre; de Mis procesos a Precios
+         viaja el tipo SOLO si es obra (con otro, Precios dejaría de cobrar la contribución del 5 %), y la consulta del grupo lleva el tipo y
+         el objeto */
+      const deMis = (t, nit = "800113389") => new URLSearchParams(A.qApuDelExpediente({ nombre: "Placa huella", presupuesto_cop: PO, modalidad: LIC, nit_entidad: nit }, "CO1.REQ.DPX", t === undefined ? null : { obra: { tipo_trabajo: t } }));
+      for (const t of [...TIPOSd, null, undefined]) okDP((deMis(t).get("tipo") || null) === (t === "obra" ? "obra" : null) && [...deMis(t).values()].includes(LIC), `(9) de Mis procesos a Precios, un proceso de tipo «${t}»: la modalidad como se publicó, y el tipo solo si es obra → ${deMis(t)}`);
+      const pregunta = async (q, objeto) => { A.abrirConDP(q); porId("objeto").value = objeto; pedidosDP.length = 0; A.pedirGrupo({ presupuesto: { resumen: { precio_final: 950e6 } }, piso_techo: { cifras: { presupuesto_oficial: PO } } }); await new Promise((s) => setImmediate(s));
+        const u = pedidosDP.find((x) => /op=grupo/.test(x) && !/solo=/.test(x)); return u ? new URLSearchParams(u.split("?")[1]) : null; };
+      // (dos entidades: la segunda consulta de la misma espera a que conteste la primera)
+      for (const [t, objeto, nit] of [["obra", "Construcción de placa huella", "800113389"], [undefined, "Suministro de mobiliario", "890399011"]]) {
+        const u = await pregunta(String(deMis(t, nit)), objeto);
+        okDP(u && u.get("modalidad") === LIC && (u.get("tipo_trabajo") || null) === (t || null) && u.get("objeto") === objeto, `(9) la consulta del grupo lleva el tipo y el objeto → ${u}`);
+      }
+    });
+
+    /* 10 · EL LENGUAJE de todo lo que el servidor redactó y las pantallas pintaron arriba, con las cercas de siempre: de usted,
+       sin jerga, sin emojis, con la coma decimal; ni un porcentaje de ganar prometido ni un precio sugerido, salvo la frase que lo
+       niega. Y la de este cambio: del precio de TRES O MÁS ofertas ninguna frase dice «adjudicar». Es el centro de las ofertas: con
+       menos de diez quien gana suele ofrecer más, y decir «se suele adjudicar» sería falso (lo tumbó la revisión adversaria) */
+    await tramoDP("(10) el lenguaje", async () => {
+      const Lz = require("../lib/lenguaje_pantalla.js"), vistos = new Map();
+      for (const [de, t] of textosDP) if (!vistos.has(t)) vistos.set(t, de);
+      okDP(vistos.size > 100, `(10) los textos distintos que se leen → ${vistos.size}`);
+      /* las frases que hablan de tres o más ofertas y, en la misma oración, de OTRO precio al que sí se adjudica, o de los procesos que ya se
+         adjudicaron. Una que ya no esté en el árbol sobra, y se quita */
+      const DICHO_BIEN = [
+        ["con tres o más ofertas y ya se adjudicaron", "dice de qué procesos se habla (los que ya tienen ganador), no a qué precio se adjudica"],
+        ["(en licitación de obra, el centro de las ofertas en el país cuando llegan tres o más)", "el paréntesis dice qué cambia en licitación de obra; lo de afuera es lo de las demás modalidades"],
+        ["el centro de las ofertas cuando llegan tres o más, que va en «techo_competitivo», y", "lo que sigue es el precio de una o dos ofertas"],
+      ];
+      // una oración a la vez; lo que va entre ${} en el código llega como ⟦código⟧ y no cuenta como texto, salvo para saber de qué precio habla
+      const malDicho = (t) => DICHO_BIEN.reduce((x, [bien]) => x.split(bien).join(" "), String(t)).split(/[;:]\s|\.(?=\s|$)|\\n|\n/).find((o) => {
+        const texto = o.replace(/⟦[^⟧]*⟧/g, " "), codigo = (o.match(/⟦[^⟧]*⟧/g) || []).join(" ");
+        return /adjudic/i.test(texto) && (/tres o más/i.test(texto) || /\bmuchas\b|tresOMas|con_tres_o_mas/.test(codigo));
+      });
+      for (const [t, de] of vistos) {
+        if (de === "panel.fuentes.umbral_temerario") continue;   // no es de este cambio: explica la regla legal del precio bajo, y nombra su desviación
+        const sinNegar = t.replace(/No es un precio sugerido ni un porcentaje de ganar\./g, "");
+        const jerga = JERGA_PANTALLA.find(([re]) => re.test(t));
+        const malo = Lz.tuteoEn(t) ? `tuteo: ${Lz.tuteoEn(t)}` : Lz.VOSEO_RE.test(t) ? "voseo" : t.match(Lz.RE_EMOJI_UI) ? "emoji" : jerga ? `jerga: ${jerga[1]}` : /\d\.\d{1,2}(?!\d)\s*(?:%|puntos)/.test(t) ? "punto decimal"
+          : /sugerid|sugerencia|porcentaje de ganar|probabilidad|chance|le conviene ofertar|oferte (?:a|en|por)/i.test(sinNegar) ? "sugiere un precio o promete ganar" : /\bmediana|percentil|cuartil|desviaci|intervalo|σ/i.test(t) && !de.startsWith("servicio.piso_techo") ? "palabra de estadística"
+          : malDicho(t) ? "dice «adjudicar» del precio de tres o más ofertas" : null;
+        okDP(!malo, `(10) ${de}: ${malo} → «${t}»`);
+      }
+      /* lo pintado: cada bloque de la pantalla es una oración aparte, y lo que se le dice a quien no ve (aria-label, title) también se lee */
+      const oraciones = (h) => [String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<\/?(?:strong|b|em|i|a)\b[^>]*>/g, "").replace(/<[^>]+>/g, "\n"), ...[...String(h).matchAll(/\b(?:aria-label|title)="([^"]*)"/g)].map((m) => m[1])].join("\n").replace(/&nbsp;|\u00a0/g, " ");
+      okDP(pintado.length > 40, `(10) lo pintado que se lee → ${pintado.length}`);
+      for (const [de, h] of pintado) {
+        const t = oraciones(h), malo = Lz.tuteoEn(t) ? `tuteo: ${Lz.tuteoEn(t)}` : Lz.VOSEO_RE.test(t) ? "voseo" : t.match(Lz.RE_EMOJI_UI) ? "emoji" : malDicho(t) ? `dice «adjudicar» del precio de tres o más ofertas: «${malDicho(t).trim()}»` : null;
+        okDP(!malo, `(10) ${de}: ${malo}`);
+      }
+
+      /* EL CENSO: lo mismo sobre TODO lo que hay escrito entre comillas en lib/ y public/, se pinte arriba o no. `escritoEn` saca cada
+         cadena y cada plantilla de un .js (las de adentro de otra, por su cuenta) y se salta comentarios y expresiones regulares */
+      const escritoEn = (src) => {
+        const out = []; let i = 0, previo = "";
+        const abreRegex = () => /(?:^|[(,=:[!&|?{;+\-*%<>~^])\s*$|\b(?:return|typeof|case|in|of|delete|void|do|else)\s*$/.test(previo);
+        const codigo = (adentro) => {   // devuelve el código de adentro de un ${}, sin sus cadenas ni sus comentarios
+          let hondo = 0, visto = "";
+          while (i < src.length) {
+            const c = src[i], d = src[i + 1];
+            if (c === "/" && (d === "/" || d === "*")) { const j = src.indexOf(d === "/" ? "\n" : "*/", i + 2); i = j < 0 ? src.length : d === "/" ? j : j + 2; continue; }
+            if (c === '"' || c === "'") { const a = ++i; while (i < src.length && src[i] !== c && src[i] !== "\n") i += src[i] === "\\" ? 2 : 1; out.push([a, src.slice(a, i++)]); previo = '"'; continue; }
+            if (c === "`") {
+              const a = ++i; let t = "";
+              while (i < src.length && src[i] !== "`") { if (src[i] === "\\") { t += src.slice(i, i + 2); i += 2; } else if (src[i] === "$" && src[i + 1] === "{") { i += 2; t += `⟦${codigo(true).replace(/[;:.⟦⟧\n]/g, " ")}⟧`; } else t += src[i++]; }
+              i++; out.push([a, t]); previo = '"'; continue;
+            }
+            if (c === "/" && abreRegex()) { let clase = false; i++; while (i < src.length && (clase || src[i] !== "/") && src[i] !== "\n") { if (src[i] === "\\") i++; else if (src[i] === "[") clase = true; else if (src[i] === "]") clase = false; i++; } i++; previo = '"'; continue; }
+            if (c === "{") hondo++; else if (c === "}" && !hondo-- && adentro) { i++; return visto; }
+            if (adentro) visto += c;
+            previo = /\s/.test(c) ? previo.replace(/\s*$/, " ") : (previo + c).slice(-12); i++;
+          }
+          return visto;
+        };
+        codigo(false);
+        return out;
+      };
+      // la cerca, probada: ve lo que tiene que ver y no se pierde en comentarios, expresiones regulares ni plantillas anidadas
+      const enCodigo = (src) => escritoEn(src).filter(([, t]) => malDicho(t)).length;
+      const MUESTRAS = [['x = "Con tres o más ofertas se suele adjudicar cerca de"', 1], ["x = `lo que se suele adjudicar ${dos.muchas.corto}`", 1], ["x = /[\"'`]/.test(y) ? `a ${b ? \"si llegan tres o más, se adjudica en\" : \"\"}` : 1", 1], ['x = "con tres o más, el centro suele quedar en 1; con una o dos se suele adjudicar en 2"', 0],
+        ['/* con tres o más se suele adjudicar */ x = "a"; // "con tres o más se adjudica"', 0], ["x = `el ${t ? \"centro cuando llegan tres o más\" : \"precio al que se suele adjudicar\"} queda`", 0], ["x = `en ${dos.muchas.total}`; y = \"se suele adjudicar\"", 0],
+        ["x = `${n} procesos adjudicados${ /* pocas y muchas */ dos ? \". No separa los de pocas ofertas de los de muchas\" : \"\"}`", 0],
+        // la excepción es esa frase y ninguna otra: con el precio al lado, se sigue viendo
+        ['x = "las que cerraron con tres o más ofertas y ya se adjudicaron: en la mitad, el centro quedó cerca"', 0], ['x = "con tres o más ofertas y ya se adjudicaron, se suele adjudicar cerca de; con tres o más se adjudica en"', 1]];
+      for (const [src, n] of MUESTRAS) okDP(enCodigo(src) === n, `(10) la cerca, sobre «${src}»: ${n} → ${enCodigo(src)}`);
+      const raizDP = path.join(__dirname, ".."), fuentes = [];
+      const recorre = (d) => { for (const n of fs.readdirSync(path.join(raizDP, d))) { const f = `${d}/${n}`; if (fs.statSync(path.join(raizDP, f)).isDirectory()) recorre(f); else if (/\.(js|html)$/.test(n)) fuentes.push(f); } };
+      recorre("lib"); recorre("public");
+      let leidas = 0; const juntas = [];
+      for (const f of fuentes) {
+        const src = fs.readFileSync(path.join(raizDP, f), "utf8"), escrito = f.endsWith(".html") ? [[0, oraciones(src.replace(/<!--[\s\S]*?-->/g, " ").replace(/<script[\s\S]*?<\/script>/g, " "))]] : escritoEn(src);
+        leidas += escrito.length; juntas.push(...escrito.map(([, t]) => t).filter((t) => /tres o más/.test(t)));
+        const malos = escrito.map(([a, t]) => [a, malDicho(t)]).filter(([, o]) => o);
+        okDP(!malos.length, () => `(10) ${f} dice «adjudicar» del precio de tres o más ofertas, que es el centro de las ofertas → ${malos.map(([a, o]) => `línea ${src.slice(0, a).split("\n").length}: «${o.trim().slice(0, 200)}»`).join(" · ")}`);
+      }
+      okDP(fuentes.length > 150 && leidas > 30000 && juntas.length >= 15, `(10) el censo lee todo lib/ y public/ → ${fuentes.length} archivos, ${leidas} textos, ${juntas.length} con «tres o más»`);
+      for (const [bien, porque] of DICHO_BIEN) okDP(juntas.some((t) => t.includes(bien)), `(10) la excepción «${bien}» (${porque}) ya no está en el árbol: quítela`);
+    });
+    if (fallasDP.length) throw new Error(`unidad dos precios en licitación: ${fallasDP.length} de ${hechasDP} comprobaciones fallan:\n  - ${fallasDP.join("\n  - ")}`);
+    console.log(`· unidad dos precios en licitación: ${hechasDP} comprobaciones · el lector rechaza lo que no se puede usar y quien llama se queda con lo de antes; el panel, lo que le queda y el ajuste dan los dos precios con y sin historial y con el IVA de la utilidad en sus tres casos; en otra modalidad, y en una licitación que SECOP II no publica como de obra, todo sale idéntico al árbol de antes, por censo de modalidades y de tipos de trabajo; la tarjeta, Precios, la consulta del grupo y el expediente dicen lo mismo de cada proceso; el caso de Cali y las pantallas; y ninguna cadena dice «adjudicar» de la cifra de tres o más, por censo de los archivos`);
   }
 
   bqFotoIndices: { if (!corre("unidad foto de los índices en el almacén")) break bqFotoIndices;
@@ -68072,6 +69105,13 @@ okIP(/no los permite el pliego|pliego no lo permite/.test(cP30.nota || ""), `el 
          pantalla dice que no sugiere precio porque el precio, solo, apenas predice quién gana (medido) */
       okSM(aLic.rotulo_precio === "Presupuesto oficial menos esa baja" && !/precio sugerido|jugada dominante/i.test(aLic.mensaje)
         && /apenas predice quién gana \(medido año por año/.test(aLic.mensaje) && !VIEJA_SM.test(aLic.mensaje), `(6) ajuste en licitación: «${aLic.rotulo_precio}» · «${aLic.mensaje}»`);
+      /* 28-dic-2026: lo de arriba vale cuando el panel no da los dos precios. En licitación DE OBRA el ajuste recibe los que calculó el panel:
+         su precio es el de tres o más ofertas y así se rotula. Su nota NIEGA que sea un precio sugerido: esa frase se aparta antes de
+         buscar la sugerencia */
+      const dosSM = require("../lib/dos_precios_licitacion.js").dosPrecios({ modalidad: "Licitación pública Obra Publica", tipo_trabajo: "obra", presupuesto_oficial: 100e6 });
+      const aObra = R_SM.ajusteCompetitivo({ baja: bajaSM, presupuesto_oficial: 100e6, precio_oferta: 90e6, modalidad: "Licitación pública Obra Publica", dos_precios: dosSM });
+      okSM(aObra.precio_sugerido === dosSM.muchas.precio && aObra.rotulo_precio === dosSM.muchas.rotulo && !/precio sugerido|jugada dominante/i.test(aObra.mensaje.replace("No es un precio sugerido ni un porcentaje de ganar.", ""))
+        && /apenas predice quién gana \(medido año por año/.test(aObra.mensaje) && !VIEJA_SM.test(aObra.mensaje), `(6) ajuste en licitación de obra: «${aObra.rotulo_precio}» · «${aObra.mensaje}»`);
       // la modalidad que NO se midió conserva su sugerencia con el supuesto dicho: la regla nueva no se extiende sola
       const aReg = R_SM.ajusteCompetitivo({ baja: bajaSM, presupuesto_oficial: 100e6, precio_oferta: 90e6, modalidad: "Contratación régimen especial (con ofertas)" });
       okSM(aReg.rotulo_precio === "Precio sugerido" && /La cifra supone ese sorteo/.test(aReg.mensaje), `(6) ajuste en régimen especial: «${aReg.rotulo_precio}» · «${aReg.mensaje}»`);

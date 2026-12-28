@@ -16,6 +16,7 @@ es el porqué.
 | bajar los datos abiertos, con su recibo | `node tools/investigacion/datos.js <carpeta> historico dias publicados evaluados` · `ofertas` solo para la referencia de precio | un minuto · entre 14 y 27 más |
 | medir todo y comparar con la última vez | `node tools/investigacion/medir.js <carpeta> --guardar` | 40 s |
 | probar una idea con el código real y el pasado | `bancada.js` (parte por fecha y construye los índices de la aplicación) y `metricas.js` (intervalos y decisión) | un minuto |
+| renovar los dos precios que Precios muestra en las licitaciones que SECOP II publica como «Obra Publica» (cada tres meses; `revision.js` avisa) | `node tools/investigacion/dos_precios.js <carpeta>` · con `--data` los escribe, y se niega si le faltan datos | 7 s, con `ofertas` y `historico` ya bajados (cerca de media hora) |
 | saber si las pruebas notarían que una regla se daña | `node tools/investigacion/mutar.js lib/<archivo>.js` · `--cambio` para lo que se acaba de tocar, pedazo por pedazo | minutos |
 | correr cada bloque de la suite suelto, o con el reloj adelantado | `node tools/investigacion/bloques.js --dias 10` | 4 minutos |
 | saber si algún botón de la aplicación no responde, o verla con datos inventados | `node tools/investigacion/pantallas.js` · `--fotos <carpeta>` · `--abrir 5000` | unos 6 minutos · con `--solo "Mis procesos"`, dos |
@@ -46,11 +47,15 @@ operación de `api/` tenga dueño en el tablero.
 8. **La misma población antes y después, y la verdad se lee aparte.** Un filtro que quita procesos difíciles
    «mejora» cualquier cifra. Y si lo que pasó, o a quién se mide, lo dice la función que se prueba, dañarla
    también «mejora»: con el índice de baja perdiendo a propósito las bajas grandes, la distancia pasaba de 3,90 a
-   1,51 puntos. Por eso `pruebas.js` lee las columnas de SECOP II por su cuenta.
+   1,51 puntos. Por eso `pruebas.js` lee las columnas de SECOP II por su cuenta. Y siempre se dice de cuántos: la prueba
+   de licitación botaba el proceso entero por una sola oferta fuera de rango, miraba 529 de las 702 de 2026, y las que
+   faltaban eran las que peor salían (bitácora `s36`).
 9. **Se aprende como aprende la aplicación y se prueba en lo que le importa a quien la usa.** Detekta arma sus
    índices con todos los contratos; quien licita se presenta a obras. Se midió mal de las dos maneras:
    probando con todo, la opción de ganar anunciaba 7 puntos de menos; aprendiendo solo con obra, 3 de menos.
-   Como es de verdad, anuncia unos 3 de más por oferta y casi 5 de menos por proceso (bitácora `s23`).
+   Como es de verdad, anuncia unos 3 de más por oferta y casi 5 de menos por proceso (bitácora `s23`). Y a quién le sale
+   la cifra también se prueba, con la regla de la aplicación: mirando solo contratos de obra, nadie vio que el precio de
+   las obras les salía también a 76 licitaciones de 2026 que no lo eran (bitácora `s39`).
 10. **«Bien» no es una opinión.** Cada prueba tiene su vara escrita (`acepta`, en `pruebas.js`), y
     `tablero.js --validar` no deja decir `bien` de lo que se sale de ella.
 11. **Un resultado falso no se borra: lo desmiente otra línea**, con `corrige`, y la ficha avisa que el viejo ya
@@ -68,6 +73,10 @@ operación de `api/` tenga dueño en el tablero.
 16. **Encontrar algo no es encontrar lo que es.** Escogiendo siempre el primer PDF, «encuentra» la evaluación en
     todas las obras y no acierta en ninguna. Una prueba que cuenta hallazgos necesita otra que mire cuáles, con
     una muestra anotada a mano antes de ver la respuesta (`anotados.json`).
+17. **Una tabla que se renueva cada tantos meses se prueba con la que habría estado puesta ese día**, con la edad que
+    tendría y sin renovar si ese trimestre no había casos. Calculada al día, la referencia de licitación quedaba en 2024 a
+    0,88 puntos del centro de las ofertas en el caso típico; con la tabla que de verdad se habría visto, a 1,00 (bitácora
+    `s36`).
 
 ## 3. Lo que ya se investigó
 
@@ -78,7 +87,7 @@ operación de `api/` tenga dueño en el tablero.
   conector de Google Drive. Aquí no va el enlace porque este repositorio es público.
 - **Lo que otras sesiones ya habían medido**, con su documento. No se vuelve a empezar:
   - a qué precio ofertar (14-nov-2026): `docs/PLAN_PRECIO.md` y `tools/analisis/plan_precio/`. Lo primero
-    que propone el tablero es la tanda 2 de ese plan;
+    que propone el tablero es lo que falta de la tanda 2 de ese plan: menor cuantía;
   - dónde llega poca competencia (11-nov-2026): `docs/PLAN_X20.md` y `tools/analisis/plan_x20/`;
   - si hay una fórmula para ganar (25-oct-2026): no la hay; lo que se repite es el nivel del precio, y baja
     cada año. Nunca se fusionó: está en la carpeta `docs/investigacion` de la rama
@@ -130,6 +139,9 @@ rekursiv-ai/trackinizer, dzhng/skills, DPI-Systems/licita-ia-plugin, AbrahamHern
 - **Una operación nueva en `api/`**: se le da dueño en `tablero.json` (o se anota en `internas` con el motivo).
 - **Una prueba nueva**: una entrada en `pruebas.js` que llame la función real y devuelva `{ titular, cifras }`.
   Antes de creerle, dañe a propósito lo que mide y confirme que la cifra se mueve.
-- **Algo que caduca en una fecha**: una fila en `VENCE`, en `revision.js`.
+- **Algo que caduca en una fecha**: una fila en `VENCE`, en `revision.js`. Si el archivo ya dice de qué día es, se lee de ahí
+  (como la tabla de los dos precios) y no se escribe una fecha aparte.
+- **Una cifra de la pantalla que sale de una tabla** (`data/dos_precios_licitacion.json`): no se edita a mano. La hace un
+  programa que lleva su propia prueba, y `pruebas.js` mide con la misma función, no con una copia.
 - **Un conjunto que datos.gov.co parte por años**: una línea en `lib/conjuntos_por_anio.js`.
 - **Una fuente de afuera**: una fila en la tabla de arriba, con su licencia y la fecha.
