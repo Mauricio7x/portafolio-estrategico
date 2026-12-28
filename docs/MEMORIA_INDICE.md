@@ -4,7 +4,7 @@
 
 # Índice de docs/MEMORIA.md
 
-Derivado del árbol: 2739783 bytes · 496 secciones · 63 con marcador de superación.
+Derivado del árbol: 2740060 bytes · 496 secciones · 63 con marcador de superación.
 Una sección se lee con `sed -n 'A,Bp' docs/MEMORIA.md` (A-B es la columna «Líneas»). Una sección superada
 remite a la que la sustituye y conserva su cuerpo (la crónica no se reescribe). La fecha sale del título;
 «—» es que el título no la lleva. `node tests/mapa.js <término>` da estas mismas coordenadas por término.
@@ -506,4 +506,4 @@ remite a la que la sustituye y conserva su cuerpo (la crónica no se reescribe).
 | La más baja, «Sus ofertas» y la línea «Comprobado» (28-dic-2026) | 28-dic-2026 | 22682-22696 | 3885 |  |
 | El salario mínimo tiene año: una sola tabla y, a cada proceso, el que le toca (27-dic-2026) | 27-dic-2026 | 22697-22711 | 4320 |  |
 | SECOP II reparte los archivos por año en varios conjuntos, y la aplicación solo miraba el último (27-dic-2026) | 27-dic-2026 | 22712-22730 | 5026 |  |
-| Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-2026) | 27-dic-2026 | 22731-22754 | 7928 |  |
+| Un laboratorio para investigar sin empezar de cero, y la habilidad `/investigar` (27-dic-2026) | 27-dic-2026 | 22731-22754 | 8205 |  |

@@ -30614,11 +30614,7 @@ async function main() {
       assert.deepStrictEqual(puenteGen.puertas.no_viable_por, ["Caja"], "el único motivo debe ser la caja");
       assert.strictEqual(puenteGen.puertas.p3_caja.financiacion_requerida, 500000000);
 
-      const { hecho: deHelder, veces } = await contandoPedidos(() => { require("module"); return todasLasOportunidades("perfil=helder&solo_viables=false"); });
-      assert.ok(veces.get("tests/e2e.js → module") === 1 && deHelder.length > 400, `premisa: el contador cuenta y la lista es larga → ${deHelder.length}`);
-      // una vez por página está bien (son ocho); por fila serían miles
-      assert.deepStrictEqual([...veces].filter(([, k]) => k > deHelder.length / 10), [], "ninguna fila de la lista vuelve a pedir un módulo: lo que corre por fila lo pide con lib/diferida");
-      const puenteHel = deHelder.find(ES_FIXTURE_CAJA);
+      const puenteHel = (await todasLasOportunidades("perfil=helder&solo_viables=false")).find(ES_FIXTURE_CAJA);
       assert.ok(puenteHel, "el fixture del puente no aparece para Helder");
       assert.strictEqual(puenteHel.puertas.p3_caja.pasa, true,
         "el MISMO proceso tiene que ser financiable para Helder: la puerta depende del perfil, no del proceso");
@@ -49462,7 +49458,11 @@ async function main() {
       assert.strictEqual(adH.cambios.find((c) => c.campo === "precio_base").afecta, false, "la misma adenda afecta a un perfil y no a otro: la reevaluación es por perfil");
       assert.strictEqual(A.evaluarAdendas({ ...fila, _cambios: undefined }, "helder"), null, "sin cambios no viaja nada");
       // por el listado: las filas con cambios llevan `adendas` con esa forma (si el corpus de prueba trae reescrituras)
-      const rl = await invocar(oportunidades, "/api/oportunidades?perfil=helder&por_pagina=100&incluir_cerradas=1&solo_viables=false", CAB_TOKEN);
+      const { hecho: rl, veces } = await contandoPedidos(() => { require("module"); return invocar(oportunidades, "/api/oportunidades?perfil=helder&por_pagina=100&incluir_cerradas=1&solo_viables=false", CAB_TOKEN); });
+      /* …y es la lista en que se cuentan los pedidos. Una vez por consulta está bien; por fila serían decenas o cientos: tiene 76 obras
+         por cada mes corrido del año, así que 76 es lo menos que trae (en enero) */
+      assert.ok(veces.get("tests/e2e.js → module") === 1 && rl.cuerpo.total > 50, `premisa: el contador cuenta y la lista es larga → ${rl.cuerpo.total}`);
+      assert.deepStrictEqual([...veces].filter(([, k]) => k > 5), [], "ninguna fila de la lista vuelve a pedir un módulo: lo que corre por fila lo pide con lib/diferida");
       for (const f of rl.cuerpo.resultados) if (f.adendas) { assert.ok(Array.isArray(f.adendas.cambios) && typeof f.adendas.le_afecta === "boolean" && /reglas/.test(f.adendas.resumen)); }
       /* ---- (2) el diff del texto: habilitantes numéricos y reevaluación ---- */
       const t1 = "PLIEGO DE CONDICIONES\nREQUISITOS HABILITANTES\nCapital de trabajo: mayor o igual a $650.000.000\nÍndice de liquidez mayor o igual a 1,5\nNivel de endeudamiento menor o igual a 60%\nExperiencia: 2.500 SMMLV\nPlazo de ejecución: diez (10) meses\nCRONOGRAMA\nCierre y presentación de ofertas: 25 de agosto de 2026\nAudiencia de adjudicación: 10/09/2026\nOtro párrafo que no cambia y sirve de relleno para el texto del pliego.";
