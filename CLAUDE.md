@@ -111,6 +111,16 @@ de la sesión.
   la suite. Una habilidad que escribe en producción no se dispara para
   diagnosticar: una cifra rara se reproduce leyendo.
 
+- **Las herramientas dependen de dónde corre la sesión: se miran, no se suponen.** El dueño tiene
+  Claude en Chrome (aviso del 28-dic-2026). En una sesión en su computador, o en la nube con su
+  computador conectado, aparecen `mcp__claude-in-chrome__*`; antes del primer uso se lee la habilidad
+  `anthropic-skills:chrome-browser`. Con su navegador se abre lo que SECOP II le niega a una máquina
+  en la nube (403 de su cortafuegos). Jamás se disfraza un cliente automático para pasar esa puerta.
+  El dueño teclea sus contraseñas; mirar es libre y escribir fuera espera su orden. Sin Chrome, lo que
+  pida su navegador se le da en pasos. El conector de Vercel (`mcp__Vercel__*`) lee despliegues,
+  registros y errores de producción. Detalle: `docs/MEMORIA.md § «Chrome del dueño, el conector de
+  Vercel y el lector que SECOP II deja sin documentos (28-dic-2026)»`.
+
 **El cierre**, corto porque el dueño lo lee en el teléfono (el detalle, en
 `docs/PROMPT_INICIAL.md § «10. Reglas de respuesta (obligatorias)»`): **Pidió** (el encargo y su
 objetivo, en una línea) · **Hice** (en lenguaje del contratista, no del código) · **Qué cambia para
