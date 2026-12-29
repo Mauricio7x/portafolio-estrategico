@@ -63919,7 +63919,7 @@ async function main() {
     const archivoDP = path.join(__dirname, "..", "data", "dos_precios_licitacion.json");
     const TABLA = fs.existsSync(archivoDP) ? JSON.parse(fs.readFileSync(archivoDP, "utf8")) : null;
     const IBd = require("../lib/indice_baja.js"), GANd = require("../public/ganancia.js"), { cop: copDP } = require("../lib/apu/piso_techo.js");
-    const hoyDP = { pisoTecho: require("../lib/apu/piso_techo.js").pisoTecho, gananciaDeProceso: require("../lib/ganancia.js").gananciaDeProceso, ajusteCompetitivo: require("../lib/apu/rentabilidad.js").ajusteCompetitivo, dosCasos: require("../lib/dos_precios_licitacion.js").dosCasos };
+    const hoyDP = { pisoTecho: require("../lib/apu/piso_techo.js").pisoTecho, gananciaDeProceso: require("../lib/ganancia.js").gananciaDeProceso, ajusteCompetitivo: require("../lib/apu/rentabilidad.js").ajusteCompetitivo, dosCasos: require("../lib/dos_precios_licitacion.js").dosCasos, dejaPorIntento: require("../lib/dos_precios_licitacion.js").dejaPorIntento };
 
     /* las entradas: administración 10, imprevistos 5, utilidad 5; de cada acta salen 5 % de contribución y 2 % de
        deducciones. A mano: mínimo = costo × 1,20 ÷ 0,93; el IVA de la utilidad es 0,19 × 0,05 ÷ 1,20 de su precio */
@@ -64101,6 +64101,14 @@ async function main() {
         okDP(casos(conOf(o)) === null && igualDP(precios(leer(conOf(o))), precios(d)), `(1) con «cuántas llegan» ${como}: sin los dos casos, y los dos precios siguen → ${cortaDP(casos(conOf(o)))}`);
       for (const [como, v] of [["que falta", undefined], ["en null", null], ["en texto", "70"], ["mayor que las de una o dos", 121]]) okDP(casos(tablaCon("una_o_dos.con_una", v, conOf(OF))) === null, `(1) con las que recibieron una sola ${como}, tampoco: el caso fácil saldría exagerado`);
       okDP(!/se suma a las que/.test(casos(tablaCon("una_o_dos.con_una", 120, conOf(OF))).nota), "(1) y si a todas esas les llegó una sola, no hay nada que aclarar");
+      /* LO QUE DEJA POR INTENTO, en dos cifras: su utilidad por el «1 de cada N» que se lee y por 1 de cada 2, menos lo que cuesta
+         presentarse. El ejemplo es el que aprobó el dueño: 36 millones de utilidad dan cerca de 1,6 con tres o más */
+      { const cc = casos(conOf(OF)), d = DP.dejaPorIntento({ utilidad: 36e6, costo_preparacion: 190000 }, cc);
+        okDP(igualDP(d, { utilidad: 36e6, costo_preparacion: 190000, muchas: { rotulo: "Si llegan tres o más ofertas (76 de cada 100)", de_cada_100: 76, una_de_cada: 20, valor: 1610000, cubre: true }, pocas: { rotulo: "Si llegan una o dos ofertas (24 de cada 100)", de_cada_100: 24, una_de_cada: 2, valor: 17810000, cubre: true } }), `(1) lo que deja por intento, en dos cifras → ${cortaDP(d)}`);
+        const v = (u, k, c = cc) => { const q = DP.dejaPorIntento({ utilidad: u, costo_preparacion: k }, c); return q && [q.muchas, q.pocas].map((x) => { okDP(x.cubre === x.valor > 0, `(1) cubre lo que cuesta presentarse solo si deja algo → ${cortaDP(x)}`); return x.valor; }); };
+        okDP(igualDP(v(-20e6, 1e5), [-1.1e6, -10.1e6]) && igualDP(v(1e6, 2e5), [-150000, 300000]) && igualDP(v(0, 0), [0, 0]), `(1) perdiendo, cada caso pierde lo suyo; y puede alcanzar con pocas y no con muchas → ${cortaDP([v(-20e6, 1e5), v(1e6, 2e5), v(0, 0)])}`);
+        okDP(igualDP(v(36e6, 0, casos(conOf({ p25: 5, p50: 8, p75: 12 }))), [4.5e6, 18e6]), "(1) y sigue a la tabla: con 8 en la del medio, 1 de cada 8");
+        for (const [como, u, k, c] of [["sin utilidad", null, 1e5, cc], ["con la utilidad en texto", "36", 1e5, cc], ["con la utilidad ilegible", NaN, 1e5, cc], ["sin saber lo que cuesta presentarse", 36e6, null, cc], ["sin los dos casos", 36e6, 1e5, null]]) okDP(DP.dejaPorIntento({ utilidad: u, costo_preparacion: k }, c) === null, `(1) ${como}, no hay cifra: «sin dato» no es cero`); }
       for (const [cual, x] of [["una menor cuantía", { modalidad: MEN }], ["una licitación a secas", { modalidad: A_SECAS }], ["sin modalidad", { modalidad: null }], ["una interventoría", { tipo_trabajo: "interventoria" }]]) okDP(casos(A77, x) === null, `(1) ${cual} sigue con su porcentaje → ${cortaDP(casos(A77, x))}`);
       okDP(casos(conOf(OF, con("formato", 2))) === null && casos(null) === null, "(1) sin tabla legible tampoco hay dos casos");
 
@@ -64428,7 +64436,7 @@ async function main() {
           okDP(hay ? !!p.dos_precios && igualDP(a.dos_precios, p.dos_precios) : a.dos_precios === null && p.dos_precios === null, `(6) Precios, ${cual}: ${hay ? "los dos precios, iguales en los dos sitios" : "sin los dos precios"} → ${cortaDP([a.dos_precios, p.dos_precios])}`);
           okDP(hay ? c.opcion_de_ganar && igualDP(c.opcion_de_ganar, hoyDP.dosCasos({ modalidad: LIC })) : c.opcion_de_ganar === null, `(6) Precios, ${cual}: la opción de ganar ${hay ? "va en dos casos" : "sigue en su porcentaje"} → ${cortaDP(c.opcion_de_ganar)}`);
           okDP(!hay || !(c.rentabilidad.advertencias || []).some((x) => /Sin probabilidad de ganar/.test(x)), `(6) Precios, ${cual}: sin avisos de que falta la probabilidad`);
-          okDP(c.rentabilidad.p_ganar > 0 && c.rentabilidad.p_ganar < 1, `(6) Precios, ${cual}: y el porcentaje sigue viajando, que «Lo que deja por intento» sale de él → ${c.rentabilidad.p_ganar}`);
+          okDP(hay ? c.deja_por_intento && igualDP(c.deja_por_intento, hoyDP.dejaPorIntento({ utilidad: c.rentabilidad.utilidad_esperada, costo_preparacion: c.rentabilidad.costo_preparacion }, c.opcion_de_ganar)) && c.deja_por_intento.utilidad === c.rentabilidad.utilidad_esperada : c.deja_por_intento === null && c.rentabilidad.veg != null, `(6) Precios, ${cual}: lo que deja por intento ${hay ? "va en dos cifras, con la utilidad y el costo que se ven" : "sigue en una"} → ${cortaDP([c.deja_por_intento, c.rentabilidad.veg])}`);
           const como = c.como_leerlo || {};
           okDP(/dos precios/.test(como.piso_techo || "") === hay && /todo el país/.test(como.precio || "") === hay, `(6) Precios, ${cual}: «cómo leerlo» ${hay ? "habla" : "no habla"} de los dos precios → «${como.piso_techo}» · «${como.precio}»`);
           okDP(!suciedad([p, a]).length, `(6) Precios, ${cual}: sin huecos ni ceros → ${suciedad([p, a]).join(" · ")}`);
@@ -64441,8 +64449,19 @@ async function main() {
           require.cache[rP] = { ...modP, exports: { ...deVerdad, estimarPDetalle: () => { throw new Error("simulado"); } } };
           try { await conTabla(TABLA, async (m) => { for (const [cual, mod, hay] of [["licitación de obra", LIC, true], ["menor cuantía", MEN, false]]) {
             const c = (await pedirR(mod, {}, m.otros[0])).cuerpo, av = (c.rentabilidad.advertencias || []).join(" · ");
-            okDP(c.rentabilidad.p_ganar === null && !!c.opcion_de_ganar === hay && /Sin probabilidad de ganar/.test(av) === !hay && /Sin lo que deja por intento/.test(av) === hay, `(6) Precios sin el porcentaje, ${cual} → ${cortaDP([c.rentabilidad.p_ganar, !!c.opcion_de_ganar, av])}`);
+            okDP(c.rentabilidad.p_ganar === null && !!c.opcion_de_ganar === hay && /Sin probabilidad de ganar/.test(av) === !hay && !!c.deja_por_intento === hay && c.rentabilidad.veg === null, `(6) Precios sin el porcentaje, ${cual} → ${cortaDP([c.rentabilidad.p_ganar, !!c.opcion_de_ganar, c.deja_por_intento, av])}`);
           } }, ["../lib/handlers/apu/editor.js"]); } finally { require.cache[rP] = modP; } }
+        /* el aviso de que no alcanza sale de las dos cifras que se ven, y no de la cuenta de antes, que en licitación de obra ya no se muestra */
+        { const DE_ANTES = /El valor esperado de la ganancia no cubre/, vistos = {}, con = async (mod, imprevistos_pct) => (await pedirR(mod, { config: { aiu_pct: 10, imprevistos_pct, utilidad_pct: 5, modo_aiu: "aditivo", deducciones_pct: 2, variante_iva: "sin_iva" } })).cuerpo;
+          // la utilidad que alcanza con una o dos y no con tres o más es una franja angosta: se llega a ella por la recta entre dos cuentas
+          const [a5, a25] = [await con(LIC, 5), await con(LIC, 25)].map((c) => c.rentabilidad.utilidad_esperada), justo = 5 + (20 * (2e6 - a5)) / (a25 - a5);
+          for (const pct of [5, justo, 25]) for (const mod of [LIC, MEN]) {
+            const c = await con(mod, pct), av = (c.rentabilidad.advertencias || []).join(" · "), d = c.deja_por_intento;
+            if (mod === MEN) { okDP(DE_ANTES.test(av) === (c.rentabilidad.veg <= 0) && !/lo que deja por intento/.test(av), `(6) el aviso en menor cuantía, como siempre → ${cortaDP([c.rentabilidad.veg, av])}`); continue; }
+            const caso = d.muchas.valor > 0 ? "alcanza" : d.pocas.valor > 0 ? "solo con pocas" : "nunca"; vistos[caso] = true;
+            okDP(!DE_ANTES.test(av) && /Si llegan tres o más ofertas, lo que deja por intento no cubre/.test(av) === (caso === "solo con pocas") && /Lleguen pocas o muchas ofertas, lo que deja por intento no cubre/.test(av) === (caso === "nunca"), `(6) el aviso en licitación de obra, ${caso} → ${cortaDP([d.muchas.valor, d.pocas.valor, av])}`);
+          }
+          okDP(igualDP(Object.keys(vistos).sort(), ["alcanza", "nunca", "solo con pocas"]), `(6) el aviso se probó en los tres casos → ${cortaDP(vistos)}`); }
         /* EL MISMO PROCESO DICE LO MISMO EN TODAS LAS RUTAS. A cada una el proceso le llega distinto: a la tarjeta, la fila entera; a Precios, lo que
            mande quien lo abre (la tarjeta, Mis procesos, un borrador sin tipo); a la consulta del grupo, la modalidad y el objeto en la dirección;
            y al expediente, la fila o, si el proceso ya no está en la lista, la foto, que del objeto solo tiene el nombre. Si una mirara lo que
@@ -64596,22 +64615,36 @@ async function main() {
         if (d) pintado.push([`el ajuste, ${cual}`, h]);
         okDP(d ? [d.muchas, d.pocas].every((x) => t.includes(x.rotulo) && dice(t, x.precio) && dice(t, x.total)) && !/Baja mediana del mercado|Presupuesto oficial menos esa baja/.test(t) : /Presupuesto oficial menos esa baja/.test(t) && dice(t, a.precio_sugerido) && !/tres o más/.test(t), `(9) el ajuste, ${cual} → «${t.slice(0, 420)}»`);
         /* LA TARJETA «Probabilidad de ganar»: en licitación de obra, el texto aprobado y ni un porcentaje; en lo demás, el de siempre. Y «Lo que
-           deja por intento», que todavía sale del porcentaje que ya no se ve, dice cuál es y no se pinta en verde */
+           deja por intento», ahí en dos cifras: cada una con su caso y con cuántas de cada 100 son, sin verde ni marca de supuesto */
         const tarjetas = (x) => { A.pintarRentabilidad(x); return String(porId("rentabilidad").innerHTML).split('<div class="rounded-xl').slice(1); }, la = (T, rot) => T.find((y) => y.includes(`>${rot}</p>`)) || "";
-        const T = tarjetas(c), gana = llano(la(T, "Probabilidad de ganar")), deja = la(T, "Lo que deja por intento"), og = c.opcion_de_ganar, viejo = /\d+(?:,\d+)? %/;
-        okDP(T.length === 9 && !!og === !!d, `(9) la opción de ganar, ${cual}: siguen siendo nueve cifras → ${T.length}`);
-        const delCien = ` «Lo que deja por intento» todavía usa la cuenta de antes: `, sup = A.supuestoDePrecios(c);
-        okDP(og ? gana.includes(og.frase) && gana.includes(og.nota + delCien) && !viejo.test(gana.split(delCien)[0]) && /^\d+(?:,\d+)? %/.test(gana.split(delCien)[1]) && /, un supuesto\. *$/.test(gana) === !!sup : viejo.test(gana) && !/llegan (?:tres|una)/.test(gana), `(9) la opción de ganar, ${cual} → «${gana}»`);
-        const alta = (x) => la(tarjetas({ ...x, rentabilidad: { ...x.rentabilidad, veg: 5e6 } }), "Lo que deja por intento"), baja_ = la(tarjetas({ ...c, rentabilidad: { ...c.rentabilidad, veg: -5e6 } }), "Lo que deja por intento");
-        okDP(og ? /Todavía con la cuenta de antes, que no separa si llegan pocas o muchas ofertas/.test(llano(deja)) && /P\(ganar\) × utilidad − /.test(llano(deja)) && !/cuenta de antes: /.test(llano(deja)) && />supuesto</.test(deja) === !!sup : /P\(ganar\) × utilidad − /.test(llano(deja)) && !/cuenta de antes/.test(llano(deja)), `(9) lo que deja por intento, ${cual} → «${llano(deja)}»`);
+        const T = tarjetas(c), gana = llano(la(T, "Probabilidad de ganar")), deja = la(T, "Lo que deja por intento"), og = c.opcion_de_ganar, pi = c.deja_por_intento, viejo = /\d+(?:,\d+)? %/, sup = A.supuestoDePrecios(c);
+        okDP(T.length === 9 && !!og === !!d && !!pi === !!d, `(9) la opción de ganar, ${cual}: siguen siendo nueve cifras → ${T.length}`);
+        okDP(og ? gana.includes(og.frase) && gana.includes(og.nota) && !viejo.test(gana) : viejo.test(gana) && !/llegan (?:tres|una)/.test(gana), `(9) la opción de ganar, ${cual} → «${gana}»`);
+        const conVeg = (x, v) => la(tarjetas({ ...x, rentabilidad: { ...x.rentabilidad, veg: v } }), "Lo que deja por intento");
+        const conDosCifras = (m, p, x = c) => la(tarjetas({ ...x, deja_por_intento: { ...pi, muchas: { ...pi.muchas, valor: m, cubre: m > 0 }, pocas: { ...pi.pocas, valor: p, cubre: p > 0 } } }), "Lo que deja por intento");
         // con la competencia de la entidad medida (sin la marca de supuesto) el verde de siempre sigue en lo demás, y en licitación de obra no
         const medida = { ...c, p_ganar_base: { ...c.p_ganar_base, fuente: "entidad" }, competencia_entidad: { nivel: "media", promedio_oferentes: 4, total_procesos: 14 } };
-        okDP(A.supuestoDePrecios(medida) === null && /text-green/.test(alta(medida)) === !og && !/un supuesto|>supuesto</.test(tarjetas(medida).join("")), `(9) lo que deja por intento con base medida, ${cual}: ${og ? "sin verde" : "en verde"} → «${alta(medida).slice(0, 300)}»`);
-        const sinP = tarjetas({ ...c, rentabilidad: { ...c.rentabilidad, p_ganar: null, veg: null } }).join(""); okDP(!/cuenta de antes/.test(sinP) && !/undefined|NaN/.test(sinP), `(9) sin porcentaje no se habla de la cuenta de antes, ${cual}`);
-        okDP(/text-red/.test(baja_), `(9) y una pérdida por intento sigue en rojo, ${cual}`);
+        okDP(A.supuestoDePrecios(medida) === null, `(9) la base medida, ${cual}: sin marca de supuesto`);
         if (og) {
+          const t2 = llano(deja), [i3, i1] = [pi.muchas, pi.pocas].map((x) => t2.indexOf(x.rotulo));
+          okDP(i3 >= 0 && i1 > i3 && dice(t2.slice(i3, i1), pi.muchas.valor) && !dice(t2.slice(i3, i1), pi.pocas.valor) && dice(t2.slice(i1), pi.pocas.valor), `(9) lo que deja por intento, ${cual}: cada cifra con su caso, y primero el de tres o más → «${t2}»`);
+          okDP(t2.includes(`por 1 de cada ${pi.muchas.una_de_cada}, o por 1 de cada 2 si compite con una más, ${pi.utilidad < 0 ? "y además" : "menos"} `) && /en todo el país y no en esta entidad/.test(t2) && dice(t2, Math.abs(pi.utilidad)) && dice(t2, pi.costo_preparacion) && gana.includes(`1 de cada ${pi.muchas.una_de_cada}.`), `(9) y con qué se hizo, que es lo que se lee al lado → «${t2}»`);
+          okDP(!dice(t2, c.rentabilidad.veg) && !/P\(ganar\)|\bsupuest[oa]\b|cuenta de antes|undefined|NaN/i.test(t2 + deja), `(9) sin la cifra de antes, sin siglas y sin «supuesto», ${cual} → «${t2}»`);
+          const notaDe = (u) => llano(la(tarjetas({ ...c, deja_por_intento: { ...pi, utilidad: u } }), "Lo que deja por intento"));
+          okDP(/Es su utilidad de \$\s?36\.000\.000 por 1 de cada \d+, .* si compite con una más, menos /.test(notaDe(36e6)) && /Es lo que perdería si gana, \$\s?36\.000\.000, por 1 de cada \d+, .* si compite con una más, y además /.test(notaDe(-36e6)), `(9) la nota, ganando y perdiendo → «${notaDe(36e6)}» · «${notaDe(-36e6)}»`);
+          // la utilidad ya descuenta competir contra los de la entidad (o 6): si son menos que los de «1 de cada N», se dice
+          const supone = (n, u = 36e6) => { const r = { ...c.rentabilidad, maldicion_ganador: n === undefined ? undefined : { oferentes: n } }; return llano(la(tarjetas({ ...c, rentabilidad: r, deja_por_intento: { ...pi, utilidad: u } }), "Lo que deja por intento")); };
+          const N = pi.muchas.una_de_cada;
+          okDP(c.rentabilidad.maldicion_ganador.oferentes >= 1 && supone(6).includes(`Esa utilidad supone que llegan 6 ofertas: con ${N} sería menor.`) && supone(1).includes("supone que llega 1 oferta:") && supone(6, -1e6).includes(`Esa pérdida supone que llegan 6 ofertas: con ${N} sería mayor.`) && [N, N + 5, undefined, null].every((n) => !/supone/.test(supone(n))), `(9) con cuántos se hizo la utilidad, ${cual} → «${supone(6)}»`);
+          const rojos = (h) => (h.match(/text-red-600/g) || []).length;
+          okDP(rojos(conDosCifras(5e6, 9e6)) === 0 && rojos(conDosCifras(-5e6, 9e6)) === 1 && /text-red-600">[^<]*5\.000\.000/.test(conDosCifras(-5e6, 9e6)) && rojos(conDosCifras(0, 9e6)) === 1 && rojos(conDosCifras(-5e6, -9e6)) === 2, `(9) en rojo solo la que no cubre lo que cuesta presentarse, ${cual} → «${conDosCifras(-5e6, 9e6)}»`);
+          okDP([c, medida].every((x) => !/text-green|\bsupuesto\b/.test(conDosCifras(5e6, 9e6, x))), `(9) y nunca en verde, ${cual}`);
           pintado.push([`la opción de ganar, ${cual}`, T.join("")]);
-          const sin = tarjetas({ ...c, opcion_de_ganar: null }); okDP(viejo.test(llano(la(sin, "Probabilidad de ganar"))) && !/cuenta de antes/.test(sin.join("")), `(9) sin los dos casos vuelve el porcentaje, ${cual} → «${llano(la(sin, "Probabilidad de ganar"))}»`);
+          const nada = la(tarjetas({ ...c, deja_por_intento: null }), "Lo que deja por intento"); okDP(llano(nada).replace(/^.*Lo que deja por intento\s*/, "").trim() === "—", `(9) sin las dos cifras, un «—» y no la cuenta de antes, ${cual} → «${llano(nada)}»`);
+          const sin = tarjetas({ ...c, opcion_de_ganar: null }); okDP(viejo.test(llano(la(sin, "Probabilidad de ganar"))) && /P\(ganar\) × utilidad − /.test(llano(la(sin, "Lo que deja por intento"))) && !/tres o más/.test(sin.join("")), `(9) sin los dos casos vuelve lo de antes en las dos tarjetas, ${cual} → «${llano(la(sin, "Lo que deja por intento"))}»`);
+        } else {
+          okDP(dice(llano(deja), c.rentabilidad.veg) && /P\(ganar\) × utilidad − /.test(llano(deja)) && />supuesto</.test(deja) === !!sup && !/tres o más/.test(deja), `(9) lo que deja por intento, ${cual}, como siempre → «${llano(deja)}»`);
+          okDP(/text-green/.test(conVeg(medida, 5e6)) && /text-red/.test(conVeg(c, -5e6)), `(9) y con su color de siempre, ${cual}`);
         }
         A.pintarRentabilidad(c);
         okDP(a.baja_propia_pct != null && /su oferta (?:descuenta|pasa el presupuesto oficial en) \d/i.test(t), `(9) el ajuste, ${cual}: y cuánto descuenta su oferta, como siempre → «${t.slice(0, 420)}»`);

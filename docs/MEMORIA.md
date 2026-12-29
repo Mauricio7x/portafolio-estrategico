@@ -22805,7 +22805,7 @@ En una línea: el dueño aprobó cambiar en licitación de obra el precio único
 
 En una línea: el dueño aprobó, palabra por palabra, cambiar en Precios el porcentaje de «Probabilidad de ganar» por dos hechos contados en todo el país, solo en licitación de obra: en 77 de cada 100 llegan tres o más ofertas y le toca más o menos 1 de cada 20; en 23 de cada 100 llegan una o dos.
 
-> PENDIENTE · decisión del dueño: en licitación de obra, «Lo que deja por intento» (Precios) y los órdenes de la lista que multiplican por la opción de ganar siguen con el porcentaje de antes. Falta decir si «Lo que deja por intento» pasa también a dos cifras, una por caso.
+> RESUELTO el 28-dic-2026 por «En licitación de obra, «Lo que deja por intento» en dos cifras (28-dic-2026)» · en licitación de obra, «Lo que deja por intento» (Precios) seguía con el porcentaje de antes; pasó a dos cifras, una por caso. Los órdenes de la lista quedan como pendiente allá.
 
 - **Por qué no un porcentaje.** Diez cuentas probadas y ninguna acierta por oferta y por proceso a la vez (bitácora `s38`): antes del cierre no se sabe cuántos van a llegar. El de antes anunciaba de 15 a 22 de cada 100.
 - **Ninguna cifra está escrita en el código.** Salen de la tabla de los dos precios (`tres_o_mas.ofertas`, los cuartiles de cuántas llegan) y se renuevan con ella. Si le falta ese dato, los dos precios siguen y vuelve el porcentaje; el guion se niega a escribir una tabla así. «1 de cada 20» es la del medio (19 ofertas) a la cinco más cercana.
@@ -22815,3 +22815,18 @@ En una línea: el dueño aprobó, palabra por palabra, cambiar en Precios el por
 - **«Contando la suya» exagera el caso fácil, y la nota lo corrige.** La tabla cuenta las ofertas que llegaron: 85 recibieron una y 60, dos. Si la de quien lee se SUMA a esas, quedan en una o dos 14 de cada 100 y no 23. El texto es el aprobado; el dato es `una_o_dos.con_una`, y sin él no hay dos casos.
 - **Es del país, y hay entidades que son otra cosa.** En las 15 donde a ocho de cada diez les habían llegado una o dos, volvió a pasar en 37 de 50 licitaciones de 2026. Por eso la nota empieza por «no en esta entidad».
 - **No lleva la marca «supuesto»**: esa dice que falta el historial de la entidad, y estos hechos no salen de ella.
+
+### En licitación de obra, «Lo que deja por intento» en dos cifras (28-dic-2026)
+
+En una línea: el dueño aprobó que en licitación de obra «Lo que deja por intento» (Precios) diga dos cifras, una si llegan tres o más ofertas y otra si llegan una o dos: la única de antes multiplicaba por un porcentaje que ahí anuncia mucho más de lo que pasa (con 36 millones de utilidad decía 5,8 y con tres o más son cerca de 1,6).
+
+> PENDIENTE · decisión del dueño: en licitación de obra, la tarjeta de la lista («Ganancia media por intento», en el detalle de la cifra) y los órdenes «Las mejores para usted» y «Lo que más deja» siguen multiplicando por el porcentaje de antes. Para ordenar hace falta UNA cifra por proceso, y dos no sirven: habría que medir cuál.
+> PENDIENTE · la «Utilidad esperada» descuenta un castigo por competir contra muchos (`primaMaldicion`) con el promedio de oferentes de la entidad o, sin él, con 6. Con 20 ese castigo pasaría del 3,66 al 5,80 % del costo directo, y con dos sería cero: la cifra de tres o más sale alta y la de una o dos, baja, y **el signo puede cambiar**. Con 600 millones de costo directo y 36 de utilidad, 1,61 pasaría a 0,97; en otro caso, +0,39 a −0,23. La tarjeta dice para cuántas ofertas se hizo la utilidad. Sus parámetros (λ 0,21 y σ 0,15) no tienen una medición detrás: antes de moverla, medirla.
+
+- **La cuenta** (`lib/dos_precios_licitacion.dejaPorIntento`): la utilidad que está en la pantalla ÷ 20, o ÷ 2, menos lo que cuesta presentarse. El 20 es el «1 de cada N» que se lee, a la cinco más cercana, y no la del medio sin redondear: es una estimación de «más o menos», y quien la rehace con lo que ve tiene que llegar a la misma cifra.
+- **La misma utilidad en los dos casos.** Se presenta una sola oferta, con un solo precio, sin saber cuántas llegarán. No es la utilidad a cada uno de los dos precios del país: esos no son los de su oferta.
+- **Con una o dos, 1 de cada 2.** Quien se suma a una que ya iba a llegar compite con esa. En las 145 de la tabla, contando a cada oferente y no a cada proceso, ganó el 71 %, porque a 85 llegó una sola; contar con llegar solo es el falso caro.
+- **«1 de cada 20» está entre las dos maneras de medirlo** (bitácora `s41`): con tres o más ofertas, en 2026 a cada oferta le tocaban 3,6 de cada 100, y a quien se suma a un proceso cualquiera, 7,9. No es un promedio exacto, y subirla al 7,9 acierta por proceso y falla por oferta.
+- **El recuadro azul de abajo puede decir otra cosa** («ganaron 2,8 de cada 100»): ese es de entidades con ese número de oferentes y la tarjeta es de todo el país, y por eso lo dice.
+- **Cada cifra lleva cuántas de cada 100 son** (77 y 23), porque la alta es la del caso menos frecuente y la tarjeta que lo explica está plegada. Sin verde, que se leería como «vale la pena»; en rojo la que no cubre lo que cuesta presentarse.
+- **El porcentaje ya no se dice en ninguna parte de Precios** en licitación de obra. `rentabilidad.p_ganar` y `rentabilidad.veg` siguen en la respuesta y la pantalla no los usa. El aviso amarillo de que no alcanza sale de las dos cifras: con la cuenta de antes podía callar donde con tres o más ya se perdía.

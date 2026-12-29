@@ -11950,9 +11950,7 @@
     const og = c.opcion_de_ganar && Array.isArray(c.opcion_de_ganar.casos) && c.opcion_de_ganar.casos.length ? c.opcion_de_ganar : null;
     t.push(tarjetaRent("Probabilidad de ganar",
       og ? og.casos.map((x) => `<span class="mt-1 block text-sm font-normal">${esc(x)}</span>`).join(" ") : hayP ? `${pctRent(r.p_ganar * 100)}${sup ? marcaSupuesto : ""}` : "—",
-      /* el porcentaje de antes se dice AQUÍ, al lado del texto que lo reemplaza, y no en «Lo que deja por intento», que queda a la
-         vista mientras esta tarjeta está plegada */
-      og ? `${og.nota}${hayP ? ` «Lo que deja por intento» todavía usa la cuenta de antes: ${pctRent(r.p_ganar * 100)}${sup ? ", un supuesto" : ""}.` : ""}` : sup && hayP ? `${sup}. ${modulacion}.` : modulacion));
+      og ? og.nota : sup && hayP ? `${sup}. ${modulacion}.` : modulacion));
     /* lo que deja por intento es esa probabilidad por la utilidad: sin base
        lleva la misma marca y no se pinta en VERDE (en precios el falso caro es
        el POSITIVO: un verde sobre un supuesto se lee como «vale la pena»); el
@@ -11970,11 +11968,18 @@
       ? `${copRent(r.costo_preparacion)} de la póliza de seriedad (${pctRent(r.costo_preparacion_pct_seriedad)} del presupuesto${r.costo_preparacion_pct_del_pliego ? delPliego : ", el de los documentos tipo: si el pliego pide más, cuesta más"})`
       : r.costo_preparacion == null ? "la póliza de seriedad, que sin presupuesto no se calcula"
       : `${copRent(r.costo_preparacion)} de preparar la oferta`;
-    t.push(tarjetaRent(window.Glosario.traducir("veg"), `${copRent(r.veg)}${sup && hayVeg ? marcaSupuesto : ""}`,
-      /* en licitación de obra esta cifra SIGUE saliendo del porcentaje de antes: se dice, y dónde está. Y sin
-         verde: con tres ofertas o más le toca bastante menos que eso, y un verde se lee como «vale la pena» */
-      `${og && hayVeg ? "Todavía con la cuenta de antes, que no separa si llegan pocas o muchas ofertas (vea «Probabilidad de ganar» en las 9 cifras). " : ""}${sup && hayVeg ? "Con la probabilidad supuesta: " : ""}P(ganar) × utilidad − ${costoPrep}`,
-      r.veg != null && r.veg <= 0 ? "mal" : sup || og ? null : "bien"));
+    /* EN LICITACIÓN DE OBRA, DOS CIFRAS (28-dic-2026, aprobado por el dueño; lib/dos_precios_licitacion.dejaPorIntento): una por
+       caso, con cuántas de cada 100 son, porque la otra tarjeta que lo dice está plegada y la cifra alta es la del caso menos
+       frecuente. Sin verde: se leería como «vale la pena». En rojo la que no cubre lo que cuesta presentarse. */
+    const pi = og ? c.deja_por_intento || null : null;
+    // con cuántos se calculó la utilidad (lib/apu/rentabilidad.primaMaldicion: los de la entidad o 6). NaN, y entonces no se dice, si no viene
+    const supone = Number((r.maldicion_ganador || {}).oferentes ?? NaN);
+    const enDos = (x) => `<span class="mt-1 block"><span class="block text-xs font-normal text-gray-500">${esc(x.rotulo)}</span><span class="${x.cubre ? "text-gray-900" : "text-red-600"}">${copRent(x.valor)}</span></span>`;
+    const notaEnDos = pi ? `Cuenta las veces que no gana, con lo que pasa en todo el país y no en esta entidad. Es ${pi.utilidad < 0 ? `lo que perdería si gana, ${copRent(-pi.utilidad)},` : `su utilidad de ${copRent(pi.utilidad)}`} por 1 de cada ${pi.muchas.una_de_cada}, o por 1 de cada ${pi.pocas.una_de_cada} si compite con una más, ${pi.utilidad < 0 ? "y además" : "menos"} ${costoPrep}.${supone < pi.muchas.una_de_cada ? ` ${pi.utilidad < 0 ? "Esa pérdida" : "Esa utilidad"} supone que ${supone === 1 ? "llega 1 oferta" : `llegan ${supone} ofertas`}: con ${pi.muchas.una_de_cada} sería ${pi.utilidad < 0 ? "mayor" : "menor"}.` : ""}` : null;
+    t.push(tarjetaRent(window.Glosario.traducir("veg"),
+      og ? (pi ? `${enDos(pi.muchas)} ${enDos(pi.pocas)}` : "—") : `${copRent(r.veg)}${sup && hayVeg ? marcaSupuesto : ""}`,
+      og ? notaEnDos : `${sup && hayVeg ? "Con la probabilidad supuesta: " : ""}P(ganar) × utilidad − ${costoPrep}`,
+      og ? null : r.veg != null && r.veg <= 0 ? "mal" : sup ? null : "bien"));
     t.push(tarjetaRent("Utilidad esperada", copRent(r.utilidad_esperada), "Antes de impuesto de renta",
       // `null <= 0` es true: sin la guarda, un «—» (sin dato) se pintaba en rojo
       r.utilidad_esperada != null && r.utilidad_esperada <= 0 ? "mal" : null));
